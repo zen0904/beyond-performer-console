@@ -354,3 +354,138 @@ button.st.out.on{background:var(--red);border-color:var(--red);color:#fff;box-sh
 }
 .studio.touch span.st:not(.ok):not(.warn):not(.bad):not(.ws):not(.stcue),.studio.touch .st.tc{display:none}
 .studio.touch .enc-step{width:44px;font-size:1.8em}
+
+/* ===== v3: BEYOND-native look — Windows tool chrome, square bevels, dense, no "app" styling ===== */
+.studio{
+  --bg:#262626; --panel:#2f2f2f; --panel2:#383838; --raise:#454545; --hover:#505050;
+  --cell:#000; --line:#1a1a1a; --line2:#5a5a5a; --hi:#6a6a6a;
+  --txt:#e8e8e8; --dim:#a8a8a8; --faint:#707070;
+  --blue:#3a78c2; --blue-bg:#2c4a6e; --blue-line:#5b9be0;
+  --run:#58d058; --focus:#f0d000; --pick:#ff9a1a; --red:#e03030; --red-bg:#5a1e1e; --amber:#e8a800;
+  --r:0px; --gap:3px;
+  font:400 calc(12px*var(--u))/1.2 Tahoma,"Segoe UI",Verdana,sans-serif;
+}
+.studio.touch{--u:1.2}
+.studio *{letter-spacing:0!important;text-transform:none!important;box-shadow:none!important;border-radius:0!important}
+.studio ::-webkit-scrollbar-thumb{background:#555}
+
+/* bevelled buttons */
+.studio .btn,.studio .group-btn,.studio .tabs button,.studio button.st,.studio .enc-step,.studio .pool-modes .btn,.studio .seg .btn{
+  background:linear-gradient(#4a4a4a,#3c3c3c);border:1px solid;border-color:#6a6a6a #1c1c1c #1c1c1c #6a6a6a;color:var(--txt);font-weight:400}
+.studio .btn:hover,.studio .group-btn:hover,.studio .tabs button:hover,.studio .seg .btn:hover{background:linear-gradient(#555,#464646)}
+.studio .btn:active{transform:none;border-color:#1c1c1c #6a6a6a #6a6a6a #1c1c1c}
+.studio .btn.on,.studio .seg .btn.on,.studio .group-btn.on,.studio .pool-modes .btn.on,.studio .tabs button.on{
+  background:linear-gradient(#4a8ad6,#3a6fb0);border-color:#8bbcf0 #1c3550 #1c3550 #8bbcf0;color:#fff}
+.studio .btn.store.on,.studio .seg .btn.store.on,.studio .pool-modes .btn.store.on,.studio .btn.warn.on,.studio .seg .btn.warn.on{background:linear-gradient(#f0b830,#c89000);color:#000;border-color:#ffe08a #5a4000 #5a4000 #ffe08a}
+.studio .btn.danger.on,.studio .seg .btn.danger.on,.studio .pool-modes .btn.danger.on{background:linear-gradient(#e84040,#b02020);color:#fff}
+.studio .btn.go.on,.studio .seg .btn.go.on{background:linear-gradient(#70e070,#40a840);color:#000}
+.studio .btn.store{color:#ffd060}.studio .btn.danger{color:#ff8080}
+.studio .seg,.studio .tabs,.studio .pool-modes{background:none;padding:0;gap:1px}
+.studio .btn{height:calc(26px*var(--u));padding:0 calc(8px*var(--u));font-size:1em}
+
+/* title bar / menu-like strips */
+.statusbar{background:linear-gradient(#3a3a3a,#2a2a2a);border-bottom:1px solid #111;height:calc(30px*var(--u))}
+.brand{letter-spacing:0;font-size:1em;font-weight:700}
+.brand b{color:#7fb2ff}
+.st{border-right:1px solid #1a1a1a;border-left:1px solid #555;height:80%;font-size:.95em}
+.st::before{width:8px;height:8px;border:1px solid #000}
+button.st{height:calc(22px*var(--u));margin-left:2px;padding:0 10px;font-size:.95em;font-weight:700}
+button.st.bo,button.st.out{color:#ff8080}
+button.st.bo.on,button.st.out.on{background:linear-gradient(#ff4040,#c01818)!important;color:#fff}
+button.st.pause.on{background:linear-gradient(#f0b830,#c89000)!important;color:#000}
+
+.pagenav{background:#2a2a2a;border-bottom:1px solid #111;padding:2px 2px 0;gap:1px}
+.pagenav button{background:linear-gradient(#444,#363636);border:1px solid;border-color:#666 #1a1a1a transparent #666;color:var(--dim);font-weight:400;padding:calc(5px*var(--u)) calc(12px*var(--u))}
+.pagenav button.on{background:var(--panel);color:#fff;border-color:#777 #1a1a1a transparent #777}
+.pagenav button.on::after{display:none}
+.pagenav .safety-tab{color:#ff7070}
+.pagenav .safety-tab.on{background:#5a1e1e}
+.studio.touch .pagenav button{padding:11px 2px}
+
+/* panels: sunken frames */
+.pagebody{padding:3px}
+.selbar,.stage-wrap,.attrbar,.pool,.cuegrid-wrap,.qfx,.tool-col,.prop-col,.editor-main,.zone-list,.zone-main,.panel,.live,.timeline{
+  background:var(--panel);border:1px solid;border-color:#1a1a1a #555 #555 #1a1a1a}
+.tool-title{color:#ccc;font-size:.95em;font-weight:700;margin:6px 0 3px;padding:2px 4px;background:#3a3a3a;border-bottom:1px solid #1a1a1a}
+.muted{color:var(--dim)}
+.tag{background:#1e1e1e;border:1px solid #555;border-radius:0}
+
+/* lasers / groups: plain grid cells */
+.laser-btn{background:#1e1e1e;border:1px solid #555;height:calc(40px*var(--u))}
+.laser-btn.on{background:#2c4a6e;border:1px solid #8bbcf0}
+.laser-btn small{font-size:.85em}
+.group-btn{height:calc(28px*var(--u))}
+.group-btn.custom{color:#9cc8ff}
+.group-btn.store{background:linear-gradient(#4a4a4a,#3c3c3c);color:#ffd060}
+
+/* stage like BEYOND preview window: plain black, thin grey grid */
+.stage{background:#000}
+.stage .grid{stroke:#202020}
+.stage-plane{stroke:#404040}
+.laser-ico rect{fill:#3a3a3a;stroke:#777;stroke-width:1}
+.laser-ico.on rect{fill:#3a6fb0;stroke:#bfe0ff}
+.laser-ico text{font:700 18px Tahoma,sans-serif;fill:#ddd}
+.stage-hint{background:#262626;border-top:1px solid #1a1a1a;font-size:.9em}
+
+/* encoders: classic numeric boxes */
+.encoder{background:#1e1e1e;border:1px solid #555;height:calc(46px*var(--u))}
+.enc-head{font-size:.9em;font-weight:400;color:#bbb}
+.enc-val{font:400 1.05em Consolas,monospace;color:#fff;background:#000;border:1px solid #444;padding:0 4px}
+.enc-bar{height:4px;background:#000;border:1px solid #444}
+.enc-bar i{background:#4a8ad6}
+.enc-step{width:calc(22px*var(--u));font-size:1em}
+.studio.touch .enc-step{width:38px;font-size:1.3em}
+
+/* preset & cue cells: BEYOND grid — black cell, thumbnail, grey caption strip */
+.pslot,.cue{background:#000;border:1px solid #4a4a4a}
+.pslot.empty,.cue.empty{background:#141414;border-color:#333}
+.pslot{height:calc(44px*var(--u))}
+.pname{font-weight:400}
+.pnum,.cue .cnum{color:#888;font-weight:400}
+.pswatch{border-radius:0;border:1px solid #888}
+.pslot.active{background:#000;border:2px solid var(--run)}
+.pslot.picked{border:2px solid var(--pick)}
+.cue .cname{background:#3c3c3c;color:#ddd;font-weight:400;font-size:.9em;padding:2px 4px;border-top:1px solid #555;justify-content:center}
+.cue.used .cname::before{display:none}
+.cue.empty .cname{background:none;border:0}
+.cue .thumb{padding:6% 14% 3%}
+.cue.running{border:2px solid var(--run);background:#000}
+.cue.running .cname{background:var(--run);color:#000}
+.cue.focused::after{inset:0;border:2px solid var(--focus)}
+.cue.picked{border:2px solid var(--pick)}
+.cue-head>.btn.danger{background:linear-gradient(#a83030,#7a1c1c);color:#fff}
+
+/* faders: grey console style */
+.sfader{background:#1e1e1e;border:1px solid #555}
+.sfader-track{background:#000;border:1px solid #555;width:calc(20px*var(--u))}
+.sfader-fill{opacity:.6;background:#3a6fb0}
+.sfader-cap{left:-16px;right:-16px;background:linear-gradient(#bbb,#888);border:1px solid #222}
+.sfader-label{font-weight:400}
+.xypad{border:1px solid #555;background-color:#000}
+
+/* zones / lists like a Windows list view */
+.zone-row{background:#1e1e1e;border-bottom:1px solid #2a2a2a;height:calc(36px*var(--u))}
+.zone-row.on{background:#3a6fb0}
+.zone-row.on small{color:#dde}
+.zone-row b{color:#ccc}
+.zone-preview,.mesh-canvas,.frame-canvas,.tl-area{background:#000;border:1px solid #555}
+.mesh-pt{fill:#ddd;stroke:#000}
+.mesh-pt.on{fill:var(--pick)}
+.fx-node{background:#1e1e1e;border:1px solid #555;border-left:4px solid var(--c)}
+.fx-node.on{border-color:var(--focus);border-left-color:var(--c);outline:1px solid var(--focus)}
+.tl-name{background:#3a3a3a;border-right:1px solid #1a1a1a}
+.tl-ruler{background:#3a3a3a;border-bottom:1px solid #1a1a1a}
+.tl-clip{border:1px solid #8bbcf0;background:#2c4a6e}
+.kind-fx .tl-clip{background:#5a4410;border-color:#e8a800}
+.kind-zone .tl-clip{background:#1c4a50;border-color:#40c0d0}
+.kind-automation .tl-clip{background:#4a2a50;border-color:#d070e0}
+.tc-display{background:#000;border:1px solid #555;color:#58d058}
+.tc-bar{background:#2f2f2f;border:1px solid #555}
+
+/* safety: still visibly separate, but plain */
+.safety{border:2px solid #a02020;background:#2a1e1e;padding:4px}
+.big-safety{background:linear-gradient(#4a2a2a,#3a1e1e);border:1px solid;border-color:#a05050 #200 #200 #a05050;color:#ffb0b0}
+.big-safety.armed{background:linear-gradient(#ff4040,#c01818);color:#fff}
+.big-safety.bo.armed{background:#000;border:2px solid var(--red)}
+.modal{border:1px solid #777;background:#333}
+.modal input{border-radius:0}
