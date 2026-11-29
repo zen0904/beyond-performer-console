@@ -854,28 +854,3 @@ export function FilePage({ s, send, be }: P) {
     </div>
   );
 }
-
-/* ───────────── Status bar ───────────── */
-export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; setLayout: (l: "touch" | "desk") => void }) {
-  const running = s.cues.filter((c) => c.running);
-  const online = s.projectors.filter((p) => p.online).length;
-  const tc = s.timecode;
-  const fr = tc.frames + tc.offset, f = Math.round(tc.fps);
-  return (
-    <div className="statusbar">
-      <span className="brand">BEYOND<b>STUDIO</b></span>
-      <span className={`st ${s.connected ? "ok" : "bad"}`}>ENGINE {s.connected ? "ONLINE" : "OFFLINE"}</span>
-      <span className={`st ${online === s.projectors.length ? "ok" : "warn"}`}>FB4 {online}/{s.projectors.length}</span>
-      <span className="st">NET OK</span>
-      <span className={`st tc ${tc.running ? "ok" : ""}`}>TC {String(Math.floor(fr / f / 60) % 60).padStart(2, "0")}:{String(Math.floor(fr / f) % 60).padStart(2, "0")}:{String(fr % f).padStart(2, "0")} {tc.source}</span>
-      <span className="st ws">{s.workspace.name}{s.workspace.dirty ? " ●" : ""} · P{s.workspace.page}</span>
-      <span className="st">SEL {s.selection.length ? s.selection.join(",") : "—"}</span>
-      <span className="st stcue">{running.length ? `▶ ${running.map((c) => c.name).slice(0, 2).join(", ")}${running.length > 2 ? ` +${running.length - 2}` : ""}` : "No cue"}</span>
-      <span className="spacer" />
-      <button className="st layout" onClick={() => setLayout(layout === "touch" ? "desk" : "touch")}>{layout === "touch" ? "TOUCH" : "DESK"} ⇄</button>
-      <button className={`st pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>PAUSE</button>
-      <button className={`st bo ${s.safety.blackout ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !s.safety.blackout } })}>BLACKOUT</button>
-      <button className={`st out ${s.safety.outputEnabled ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !s.safety.outputEnabled } })}>{s.safety.outputEnabled ? "LASERS ON" : "LASERS OFF"}</button>
-    </div>
-  );
-}
