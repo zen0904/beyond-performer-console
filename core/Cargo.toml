@@ -1,0 +1,7 @@
+[package]
+name = "beyond-studio-core"
+version = "0.1.0"
+edition = "2021"
+description = "Backend-neutral command and capability layer for BEYOND Studio"
+
+[dependencies]

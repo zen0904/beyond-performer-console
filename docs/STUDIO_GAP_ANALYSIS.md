@@ -1,0 +1,58 @@
+# BEYOND Studio — Phase 1 status and gap analysis (2026-11-30)
+
+Route: `/studio` (`?layout=touch` or `?layout=desk`; auto-picks touch on coarse pointers / narrow screens, toggle in the status bar).
+Old Performer Console stays at `/` untouched.
+
+Notes on BEYOND control surfaces below are **not yet verified against the BEYOND manual or a live BEYOND**; they are the research list, not facts.
+
+## What exists now
+
+- One data model (`app/studio/model.ts`) and one command layer (`app/studio/backend.ts`) driving both layouts.
+- Mock engine: applies commands with a small delay and pushes authoritative state back, so the UI already runs on "backend value wins".
+- Rust core (`core/`): same Command / Feature / Capability contract, capability gate, Mock and an OSC placeholder backend; `cargo test` passes.
+- Pages, all operable on fake state: Program (selection, groups, Stage view, encoder bar, preset pools), Cues (pages, toggle/flash/restart, one/multi cue, store/edit/rename/move/copy/delete), QuickFX (layers), Shape editor, Effects chain, Zones (geometry 17 params + mesh 2×2…9×9 with undo/redo/copy/paste/mirror/fine), Projectors, Live control (master/cue/zone), Timeline + Timecode, Safety (separate red page), File/workspace + capability table.
+- Desk: F1–F11 page keys, Ctrl+S save, Ctrl+A select all, 1–8 select laser (Shift adds), Esc clear, Space play timeline, mouse wheel on encoders, Shift-drag = fine.
+- Touch: everything reachable without keyboard/right-click; long press not required; multi-finger on stage (pinch = spread, twist = rotate), shape canvas (pinch/rotate), mesh (each finger drags its own point).
+
+## Reused from the Performer Console
+
+- Pointer-capture-per-pointer pattern, relative drag from backend value on touch-down (soft takeover), feedback-wins-when-idle rule.
+- WebSocket bridge + feedback cache (`app/bridge-transport.ts`) are kept as-is; next step is a `BridgeBackend` implementing `Backend` on top of them.
+- Landscape iPad sizing, touch-action/gesture suppression.
+
+## Missing UI (phase 2)
+
+- 3D stage view; top view is a placeholder toggle.
+- Cue thumbnail = generated shape icon; real BEYOND thumbnails need a frame source.
+- Shape editor: text content entry, custom path point editing, per-point blank/colour, layers.
+- Effects: per-effect specific params (only the common set), waveform curves, beat-grid preview.
+- Timeline: automation curve editing, clip properties panel, multiple loop regions, audio waveform.
+- Preset "modified" tracking is in the model but nothing sets it yet; "used by cue" marker is mocked.
+- Projector colour calibration curves (only levels/shift now).
+- Undo/redo is only on the mesh page; needs to become global in the core.
+
+## Backend capability gaps (to research)
+
+| Area | Likely path | Status |
+|---|---|---|
+| Cue play/stop, pages, master brightness/speed, blackout, pause, QuickFX | MIDI/OSC/PangoScript | Performer Console already proves MIDI path; OSC/PangoScript to verify |
+| Laser/zone selection, position, size, rotation, colour | PangoScript live control commands | verify names + readback |
+| Zone geometry (size/pos/rot/linearity/symmetry/keystone/pin/bow/shear) | PangoScript zone commands? | verify write + read |
+| Mesh / grid geometry | unknown | research |
+| Projector settings, scan rate, swap/invert, colour levels/shift | likely only BEYOND UI / config files | research |
+| BAM, masks, audience scanning | safety-critical; may be UI-only by design | research; keep read-only until proven |
+| Shape/frame authoring | BEYOND SDK frame output or writing BEYOND content files | research (biggest gap) |
+| Effects authoring | BEYOND effect files / PangoScript | research |
+| Timeline editing | BEYOND timeline is in the workspace file | research |
+| Timecode source/offset/run | settings + LTC/MTC input | verify readback |
+| Workspace open/save/save-as/recent | PangoScript or file ops | verify |
+| Feedback for everything | needs a polling or event channel from BEYOND | key research item |
+
+## Data models still to define properly
+
+- Real BEYOND cue identity (workspace/page/cell vs. global ID) and how our pages map to BEYOND pages.
+- Zone ↔ projector ↔ FB4 routing (many-to-many), and BEYOND's zone numbering.
+- Preset semantics: BEYOND has no MA-style preset pool, so presets live in our core and get applied as live-control writes — needs a storage file next to the workspace.
+- Effect chain → BEYOND effect object mapping.
+- Mesh point count limits per BEYOND version.
+- Safety: which values may ever be written from a tablet (proposal: BAM/masks read-only unless an explicit unlock).
