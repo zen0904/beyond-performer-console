@@ -52,7 +52,7 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt }: 
       <div className="sfader-val">{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>
       <div className="sfader-track" {...handlers} onDoubleClick={() => onChange(max)}>
         <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />
-        <div className="sfader-cap" style={{ bottom: `calc(${pct}% - 14px)` }} />
+        <div className="sfader-cap" style={{ bottom: `calc(${pct}% - ${pct * 0.26}px)` }} />
       </div>
       <div className="sfader-label">{label}</div>
     </div>
@@ -69,17 +69,19 @@ export function Encoder({ label, value, min = 0, max = 1, onChange, fmt, cap, re
   const step = (dir: number) => onChange(clamp(value + dir * (max - min) / 100, min, max));
   return (
     <div className={`encoder ${touching ? "touching" : ""} ${ro ? "ro" : ""}`}>
-      <div className="enc-head"><span>{label}</span><CapBadge cap={cap} /></div>
+      <button className="enc-step" onClick={() => step(-1)} disabled={ro}>‹</button>
       <div className="enc-body" {...(ro ? {} : handlers)}
         onWheel={(e) => !ro && step(e.deltaY < 0 ? 1 : -1)}
         onDoubleClick={() => !ro && reset !== undefined && onChange(reset)}>
-        <div className="enc-bar"><i style={{ width: `${pct * 100}%` }} /></div>
+        <div className="enc-head"><span>{label}</span><CapBadge cap={cap} /></div>
         <div className="enc-val">{fmt ? fmt(shown) : shown.toFixed(2)}</div>
+        <div className="enc-bar">
+          <i style={min < 0
+            ? { left: `${Math.min(pct, 0.5) * 100}%`, width: `${Math.abs(pct - 0.5) * 100}%` }
+            : { left: 0, width: `${pct * 100}%` }} />
+        </div>
       </div>
-      <div className="enc-steps">
-        <button onClick={() => step(-1)} disabled={ro}>−</button>
-        <button onClick={() => step(1)} disabled={ro}>+</button>
-      </div>
+      <button className="enc-step" onClick={() => step(1)} disabled={ro}>›</button>
     </div>
   );
 }
