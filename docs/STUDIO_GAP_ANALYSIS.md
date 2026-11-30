@@ -63,3 +63,24 @@ Notes on BEYOND control surfaces below are **not yet verified against the BEYOND
 - Calculation order: Cue LC → Master LC → Zone LC by default; the configuration can swap Master and Zone. Within one LC, size first, zoom last.
 - Not documented: how layers combine (multiply/add/override) for position/size/rotation, and whether LC output is clipped by BAM/safety. Our preview treats masks/safe area as a black cloth (beam may be aimed anywhere; covered parts are not output), matching how masks blank output; BEYOND BAM/zone limits still apply. Verify the combination maths on a real BEYOND.
 - Sources: https://wiki.pangolin.com/beyond:livecontrol , https://wiki.pangolin.com/doku.php?id=beyond%3Aconfiguration_dialog_box
+
+## External control surface (PangoScript command list + drohi-r/beyond-mcp README, read 2026-11-30, not yet tested on our BEYOND)
+
+Can write (no confirmed read-back yet):
+- Cues/grid/pages/categories: StartCue, StopCue, ToggleCue, RestartCue, SelectCue, FocusCell, SetPage, SelectTab, OneCue/MultiCue …
+- Zone selection + Zone Live Control: SelectZone / ControlZone / ControlSelZones then Size, Position, Angle, Brightness, Hue, ColorRGB, Zoom, ScanRate, VisiblePoints, AnimationSpeed …
+- Master and Cue Live Control: ControlMaster / ControlCue then the same set.
+- Zone geometry: via zone setup params (xsize, ysize, xposition, yposition, zrotation, keystone, pincushion, bow, shear …) and SetZoneMeshPointPos; zone mute/unmute.
+- Projector: size, position, swap XY, invert X/Y (toggles only).
+- Output enable/disable, BlackOut, MasterPause, limiter profiles.
+- Effects: FX / SetFX / StopFX / FX actions and multipliers (apply existing effects only).
+- Timeline transport (play/stop/set position/markers), playlist; BPM, tap, resync; QuickFX / virtual LJ; LoadWorkspace.
+
+Not found (no external control known):
+- Cue store/rename/delete/move; shape/frame creation or editing; effect definition editing.
+- BAM, masks, projector scan rate and colour levels, zone→projector routing, linearity.
+- Timeline clip/keyframe editing; reading timecode; workspace save.
+
+Feedback: BEYOND OSC feedback exists (sends OSC when watched variables change; ResetOscFeedback resends all) and a Talk TCP/UDP server and Pub/Sub commands are listed, but how to configure them is not documented in these sources. beyond-mcp itself has no read-back (UDP OSC, fire-and-forget, default port 12000).
+
+Implication: the things not found must be done by our own core (presets, cue authoring, shape editor, timeline) and either written into BEYOND files or rendered by us (e.g. via the BEYOND SDK / frame output). Needs research next: HTTP server / Talk server protocol, OSC feedback setup, BEYOND workspace file format, SDK.
