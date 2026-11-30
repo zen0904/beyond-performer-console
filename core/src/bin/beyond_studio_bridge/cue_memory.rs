@@ -256,6 +256,29 @@ mod windows {
             size: usize,
             bytes_written: *mut usize,
         ) -> i32;
+        fn VirtualAllocEx(
+            process: *mut c_void,
+            address: *mut c_void,
+            size: usize,
+            alloc_type: u32,
+            protect: u32,
+        ) -> *mut c_void;
+        fn VirtualFreeEx(
+            process: *mut c_void,
+            address: *mut c_void,
+            size: usize,
+            free_type: u32,
+        ) -> i32;
+        fn CreateRemoteThread(
+            process: *mut c_void,
+            attributes: *mut c_void,
+            stack_size: usize,
+            entry: *const c_void,
+            parameter: *mut c_void,
+            flags: u32,
+            thread_id: *mut u32,
+        ) -> *mut c_void;
+        fn WaitForSingleObject(handle: *mut c_void, timeout_ms: u32) -> u32;
     }
 
     struct Process(*mut c_void);
@@ -315,6 +338,92 @@ mod windows {
         }
         Ok(())
     }
+    /// Expand a TBoxEx buffer through BEYOND's own Delphi ReallocMem.
+    ///
+    /// BEYOND Build 2030 System.ReallocMem lives at 0x409630 and takes
+    /// (pointer-to-pointer in RCX, new byte size in RDX). The small remote
+    /// thread only invokes that in-process allocator; VirtualAllocEx is used
+    /// exclusively for a short-lived call trampoline, never for FData.
+    fn native_realloc_frame(process: &Process, frame: usize, new_len: usize)
+        -> Result<usize, String>
+    {
+        if read(process, 0x409630, 9)
+            != [0x56, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcb]
+        {
+            return Err("BEYOND Delphi ReallocMem does not match Build 2030".into());
+        }
+        // Windows x64 LPTHREAD_START_ROUTINE(param):
+        // preserve RBX, supply shadow space, call @ReallocMem(&FData, size),
+        // return the Delphi-owned allocation address in the result record.
+        let code: &[u8] = &[
+            0x53,                               // push rbx
+            0x48, 0x83, 0xec, 0x20,             // sub rsp, 32
+            0x48, 0x89, 0xcb,                   // mov rbx, rcx
+            0x48, 0x8b, 0x0b,                   // mov rcx, [rbx]
+            0x48, 0x81, 0xc1, 0xc8, 0, 0, 0,  // add rcx, 0xc8
+            0x48, 0x8b, 0x53, 0x08,             // mov rdx, [rbx+8]
+            0x48, 0xb8, 0x30, 0x96, 0x40, 0, 0, 0, 0, 0,
+            0xff, 0xd0,                         // call 0x409630
+            0x48, 0x89, 0x43, 0x10,             // mov [rbx+16], rax
+            0x31, 0xc0,                         // xor eax, eax
+            0x48, 0x83, 0xc4, 0x20,             // add rsp, 32
+            0x5b, 0xc3,                         // pop rbx; ret
+        ];
+        const PARAM_OFFSET: usize = 0x80;
+        let region = unsafe {
+            VirtualAllocEx(process.0, std::ptr::null_mut(), 0x100, 0x3000, 0x40)
+        };
+        if region.is_null() {
+            return Err("Cannot allocate native ReallocMem call context".into());
+        }
+        let result = (|| {
+            let address = region as usize;
+            write(process, address, code)?;
+            let mut params = [0u8; 24];
+            params[..8].copy_from_slice(&(frame as u64).to_le_bytes());
+            params[8..16].copy_from_slice(&(new_len as u64).to_le_bytes());
+            write(process, address + PARAM_OFFSET, &params)?;
+
+            let mut tid = 0u32;
+            let thread = unsafe {
+                CreateRemoteThread(
+                    process.0,
+                    std::ptr::null_mut(),
+                    0,
+                    region as *const c_void,
+                    (address + PARAM_OFFSET) as *mut c_void,
+                    0,
+                    &mut tid,
+                )
+            };
+            if thread.is_null() {
+                return Err("Cannot invoke BEYOND native allocator".into());
+            }
+            let handle = Process(thread);
+            let wait = unsafe { WaitForSingleObject(handle.0, 10000) };
+            if wait != 0 {
+                // The call context must not be freed while its code is
+                // possibly still executing in the target process.
+                std::mem::forget(handle);
+                return Err(format!("BEYOND native allocator did not complete (wait={wait})"));
+            }
+            let bytes = read(process, address + PARAM_OFFSET + 16, 8);
+            let ptr = usize::try_from(
+                u64::from_le_bytes(bytes.try_into()
+                    .map_err(|_| "BEYOND native allocator returned no pointer")?)
+            ).map_err(|_| "Invalid BEYOND native allocation pointer")?;
+            if ptr == 0 || u64_at(process, frame + 0xc8) != Some(ptr as u64) {
+                return Err("BEYOND native allocator did not replace FData".into());
+            }
+            Ok(ptr)
+        })();
+        // On a running-thread timeout, the remote code is still live.
+        if !matches!(&result, Err(e) if e.contains("did not complete")) {
+            unsafe { VirtualFreeEx(process.0, region, 0, 0x8000) };
+        }
+        result
+    }
+
     fn u64_at(process: &Process, address: usize) -> Option<u64> {
         let data = read(process, address, 8);
         Some(u64::from_le_bytes(data.try_into().ok()?))
@@ -549,7 +658,7 @@ mod windows {
         edit: NativePointEdit,
     ) -> Result<(), String> {
         let pid = beyond_pid()?;
-        let handle = unsafe { OpenProcess(0x0438, 0, pid) };
+        let handle = unsafe { OpenProcess(0x043a, 0, pid) };
         if handle.is_null() {
             return Err("Cannot open BEYOND for native memory writing".into());
         }
@@ -608,18 +717,19 @@ mod windows {
         // Keep native Delphi-owned memory: never swap its pointer for a buffer
         // allocated by Windows rather than BEYOND's own memory manager.
         let encoded = encode_pangolin_0x65(&points, &original)?;
-        if encoded.len() > original.len() {
-            return Err(format!(
-                "Frame requires {} bytes but BEYOND has {}: native buffer resize not yet implemented",
-                encoded.len(), original.len(),
-            ));
-        }
         if encoded == original {
             return Ok(());
         }
-        write(&process, data, &encoded)?;
+        let destination = if encoded.len() > original.len() {
+            native_realloc_frame(&process, frame, encoded.len())?
+        } else {
+            data
+        };
+        write(&process, destination, &encoded)?;
         if encoded.len() != length {
-            write(&process, frame + 0xd4, &(encoded.len() as u32).to_le_bytes())?;
+            let new_len: u32 = encoded.len().try_into()
+                .map_err(|_| "BEYOND Frame length exceeds native FSize".to_owned())?;
+            write(&process, frame + 0xd4, &new_len.to_le_bytes())?;
         }
         Ok(())
     }
