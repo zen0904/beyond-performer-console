@@ -26,6 +26,8 @@ pub enum Command {
     StopCue { page: u32, slot: u32 },
     StopAll,
     SetZoneGeometry { zone: u32, key: String, value: f32 },
+    /// Clear live position/size/rotation offsets on these lasers' zones.
+    ResetZoneLive { ids: Vec<u32> },
     SetLiveControl { key: String, value: f32 },
     SetProjector { id: u32, key: String, value: f32 },
     SetBlackout(bool),
@@ -40,7 +42,7 @@ impl Command {
             Command::SelectLasers(_) => Feature::Selection,
             // Program-page position/size/rotation drive the zone's Live Control,
             // not zone geometry (calibration) and not the projector.
-            Command::SetPosition { .. } | Command::SetAttr { .. } => Feature::LiveZone,
+            Command::SetPosition { .. } | Command::SetAttr { .. } | Command::ResetZoneLive { .. } => Feature::LiveZone,
             Command::PlayCue { .. } | Command::StopCue { .. } | Command::StopAll => Feature::Cues,
             Command::SetZoneGeometry { .. } => Feature::ZoneGeometry,
             Command::SetLiveControl { .. } | Command::SetPause(_) => Feature::LiveMaster,
@@ -97,6 +99,9 @@ impl Backend for MockBackend {
             }
             Command::StopCue { page, slot } => set(format!("cue/{page}/{slot}"), 0.0, &mut out),
             Command::StopAll => set("cue/all".into(), 0.0, &mut out),
+            Command::ResetZoneLive { ids } => for id in ids {
+                for k in ["x", "y", "rotation"] { set(format!("zone-live/{id}/{k}"), 0.0, &mut out); }
+            },
             Command::SetZoneGeometry { zone, key, value } => set(format!("zone/{zone}/{key}"), *value, &mut out),
             Command::SetLiveControl { key, value } => set(format!("master/{key}"), *value, &mut out),
             Command::SetProjector { id, key, value } => set(format!("projector/{id}/{key}"), *value, &mut out),

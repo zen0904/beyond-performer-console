@@ -9,8 +9,7 @@ export type Laser = {
   id: number;
   name: string;
   stage: Vec2; // -1..1 top view
-  zoneId: number;
-  projectorId: number;
+  zoneIds: number[]; // a laser can play through several zones
   pos: Vec2; // beam aim -1..1
   size: Vec2; // 0..1
   rotation: number; // deg
@@ -84,7 +83,7 @@ export type ZoneGeometry = {
 export type Zone = {
   id: number;
   name: string;
-  projectorId: number;
+  projectorIds: number[]; // a zone can output to several projectors
   enabled: boolean;
   routing: string;
   geometry: ZoneGeometry;
@@ -184,6 +183,13 @@ export type StudioState = {
   log: string[];
 };
 
+// Zone Live Control neutral values: a laser at these values has no live offset.
+export const LIVE_DEFAULT = { pos: { x: 0, y: 0 }, size: { x: 0.6, y: 0.6 }, rotation: 0 };
+export const hasLiveOffset = (l: Laser) =>
+  Math.abs(l.pos.x - LIVE_DEFAULT.pos.x) > 1e-3 || Math.abs(l.pos.y - LIVE_DEFAULT.pos.y) > 1e-3 ||
+  Math.abs(l.size.x - LIVE_DEFAULT.size.x) > 1e-3 || Math.abs(l.size.y - LIVE_DEFAULT.size.y) > 1e-3 ||
+  Math.abs(l.rotation - LIVE_DEFAULT.rotation) > 1e-3;
+
 export const cueKey = (c: { page: number; slot: number }) => `${c.page}:${c.slot}`;
 
 export const defaultGeometry = (): ZoneGeometry => ({
@@ -211,8 +217,7 @@ export function initialState(): StudioState {
     id: i + 1,
     name: `Laser ${i + 1}`,
     stage: { x: -0.85 + (1.7 * i) / (N - 1), y: 0.55 },
-    zoneId: i + 1,
-    projectorId: i + 1,
+    zoneIds: [i + 1],
     pos: { x: 0, y: 0 },
     size: { x: 0.6, y: 0.6 },
     rotation: 0,
@@ -249,7 +254,7 @@ export function initialState(): StudioState {
   mk("output", ["Full", "Half", "Show Safe"], () => ({}));
 
   const zones: Zone[] = lasers.map((l) => ({
-    id: l.id, name: `Zone ${l.id} – ${l.name}`, projectorId: l.id, enabled: true,
+    id: l.id, name: `Zone ${l.id} – ${l.name}`, projectorIds: [l.id], enabled: true,
     routing: `FB4 #${l.id}`, geometry: defaultGeometry(),
     mesh: { cols: 2, rows: 2, points: gridMesh(2, 2) },
     live: { brightness: 1, size: 1, speed: 1, posX: 0, posY: 0, sizeX: 0.6, sizeY: 0.6, rotation: 0 },

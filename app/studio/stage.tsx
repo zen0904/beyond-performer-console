@@ -4,7 +4,7 @@
 // Two fingers: pinch = spread/scale, twist = rotate around the selection centroid.
 import React, { useRef, useState, type PointerEvent } from "react";
 import type { Command } from "./backend";
-import type { StudioState, Vec2 } from "./model";
+import { hasLiveOffset, type StudioState, type Vec2 } from "./model";
 import { Btn } from "./controls";
 
 type Tool = "aim" | "select";
@@ -156,6 +156,7 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
                 onPointerDown={(e) => { e.stopPropagation(); toggle(l.id, true); }}>
                 <rect x={o.x - 34} y={o.y - 22} width="68" height="40" rx="3" />
                 <text x={o.x} y={o.y + 5} textAnchor="middle">{l.id}</text>
+                {hasLiveOffset(l) && <circle cx={o.x + 28} cy={o.y - 16} r="6" className="moved-dot" />}
               </g>
             </g>
           );

@@ -2,7 +2,7 @@
 import React, { useRef, useState, type PointerEvent } from "react";
 import type { Backend, Command, Feature } from "./backend";
 import {
-  cueKey, gridMesh,
+  cueKey, gridMesh, hasLiveOffset,
   type Cue, type FxCategory, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
   type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
@@ -23,7 +23,7 @@ export function SelectionBar({ s, send, vertical }: P & { vertical?: boolean }) 
     <div className={`selbar ${vertical ? "vertical" : ""}`}>
       <div className="sel-lasers">
         {s.lasers.map((l) => (
-          <button key={l.id} className={`laser-btn ${sel.includes(l.id) ? "on" : ""}`}
+          <button key={l.id} className={`laser-btn ${sel.includes(l.id) ? "on" : ""} ${hasLiveOffset(l) ? "moved" : ""}`} title={hasLiveOffset(l) ? "Live offset active" : undefined}
             onClick={() => send({ t: "selectLasers", ids: sel.includes(l.id) ? sel.filter((x) => x !== l.id) : [...sel, l.id] })}>
             <b>{l.id}</b><small>{l.name}</small>
             <i style={{ background: `rgb(${l.color.r * 255},${l.color.g * 255},${l.color.b * 255})` }} />
@@ -42,6 +42,10 @@ export function SelectionBar({ s, send, vertical }: P & { vertical?: boolean }) 
         <Btn onClick={() => send({ t: "selectLasers", ids: all.filter((i) => !sel.includes(i)) })}>Invert</Btn>
         <Btn kind="warn" onClick={() => send({ t: "selectLasers", ids: [] })}>Clear</Btn>
       </div>
+      <Btn kind="store" disabled={!s.lasers.some(hasLiveOffset)}
+        onClick={() => send({ t: "resetLive", ids: sel.length ? sel : all })}>
+        Reset live {sel.length ? `(${sel.length})` : "(all)"}{s.lasers.some(hasLiveOffset) ? ` · ${s.lasers.filter(hasLiveOffset).length} moved` : ""}
+      </Btn>
       {naming && <NameDialog title="Save group" initial={`Group ${s.groups.length - 4}`} onDone={(n) => { setNaming(false); if (n) send({ t: "saveGroup", name: n, members: sel }); }} />}
     </div>
   );
@@ -486,17 +490,19 @@ export function ZonePage({ s, send, be }: P) {
   const [tab, setTab] = useState<"geometry" | "mesh">("geometry");
   const [gbank, setGbank] = useState(0);
   const z = s.zones.find((x) => x.id === zid)!;
-  const proj = s.projectors.find((p) => p.id === z.projectorId);
+  const projs = s.projectors.filter((p) => z.projectorIds.includes(p.id));
+  const users = s.lasers.filter((l) => l.zoneIds.includes(z.id));
   const per = 6;
   return (
     <div className="zone-page">
       <div className="zone-list">
         {s.zones.map((x) => {
-          const p = s.projectors.find((q) => q.id === x.projectorId);
+          const ps = s.projectors.filter((q) => x.projectorIds.includes(q.id));
+          const allOnline = ps.length > 0 && ps.every((q) => q.online);
           return (
             <button key={x.id} className={`zone-row ${x.id === zid ? "on" : ""} ${x.enabled ? "" : "disabled"}`} onClick={() => setZid(x.id)}>
-              <b>{x.id}</b><span>{x.name}<small>{x.routing} · {p?.name}</small></span>
-              <i className={`sled ${p?.online ? (x.enabled && s.safety.outputEnabled ? "out" : "ok") : "bad"}`} />
+              <b>{x.id}</b><span>{x.name}<small>{ps.length ? ps.map((q) => q.name).join(" + ") : "no projector"}</small></span>
+              <i className={`sled ${allOnline ? (x.enabled && s.safety.outputEnabled ? "out" : "ok") : "bad"}`} />
             </button>
           );
         })}
@@ -506,9 +512,28 @@ export function ZonePage({ s, send, be }: P) {
           <Tabs items={[["geometry", "Geometry"], ["mesh", "Mesh"]] as const} value={tab} onChange={setTab} big />
           <div className="seg">
             <Btn on={z.enabled} onClick={() => send({ t: "setZone", zone: zid, patch: { enabled: !z.enabled } })}>{z.enabled ? "Zone Enabled" : "Zone Disabled"}</Btn>
-            <span className="tag">Projector: {proj?.name} {proj?.online ? "· online" : "· OFFLINE"}</span>
           </div>
           <CapBadge cap={cap(be, tab === "mesh" ? "zoneMesh" : "zoneGeometry")} />
+        </div>
+        <div className="routing-edit">
+          <span className="re-label">Output to</span>
+          {s.projectors.map((p) => (
+            <Btn key={p.id} on={z.projectorIds.includes(p.id)} title={p.online ? "online" : "offline"}
+              onClick={() => send({ t: "setZoneRouting", zone: zid, projectorIds: z.projectorIds.includes(p.id) ? z.projectorIds.filter((x) => x !== p.id) : [...z.projectorIds, p.id] })}>
+              {p.online ? "" : "⚠ "}{p.name}
+            </Btn>
+          ))}
+        </div>
+        <div className="routing-edit">
+          <span className="re-label">Played by</span>
+          {s.lasers.map((l) => (
+            <Btn key={l.id} on={l.zoneIds.includes(zid)}
+              onClick={() => send({ t: "setLaserZones", laser: l.id, zoneIds: l.zoneIds.includes(zid) ? l.zoneIds.filter((x) => x !== zid) : [...l.zoneIds, zid] })}>
+              {l.name}
+            </Btn>
+          ))}
+          {!users.length && <span className="tag">No laser uses this zone</span>}
+          {projs.some((p) => !p.online) && <span className="tag warn-tag">Some output projectors are offline</span>}
         </div>
         {tab === "geometry" ? (
           <div className="zone-geo">
@@ -650,7 +675,7 @@ export function ProjectorPage({ s, send, be }: P) {
           {(["r", "g", "b"] as const).map((c) => <Fader key={`s${c}`} label={`${c.toUpperCase()} shift`} min={-10} max={10} fmt={(v) => v.toFixed(1)} value={p.colorShift[c]} onChange={(v) => set({ colorShift: { ...p.colorShift, [c]: v } })} />)}
         </div>
         <div className="tool-title">Output routing</div>
-        <div className="routing">{s.zones.filter((z) => z.projectorId === pid).map((z) => <span key={z.id} className="tag">Zone {z.id} → {p.name}</span>)}</div>
+        <div className="routing">{s.zones.filter((z) => z.projectorIds.includes(pid)).map((z) => <span key={z.id} className="tag">Zone {z.id} → {p.name}</span>)}</div>
       </div>
     </div>
   );

@@ -1,7 +1,7 @@
 // Backend abstraction. The UI only speaks Commands; a Backend turns them into
 // BEYOND actions (OSC, PangoScript, SDK, ...) and answers with authoritative state.
 import {
-  cueKey, defaultGeometry, gridMesh, initialState,
+  cueKey, defaultGeometry, LIVE_DEFAULT, gridMesh, initialState,
   type Capability, type FxNode, type Zone, type Laser, type Master, type PoolKind, type Projector,
   type ShapeObj, type StudioState, type Timeline, type Timecode, type Vec2, type ZoneGeometry,
 } from "./model";
@@ -27,6 +27,9 @@ export type Command =
   | { t: "setZoneGeometry"; zone: number; key: keyof ZoneGeometry | "reset"; value: number }
   | { t: "setZoneMesh"; zone: number; points: Vec2[]; cols?: number; rows?: number }
   | { t: "setZone"; zone: number; patch: { enabled?: boolean; live?: Partial<Zone["live"]> } }
+  | { t: "resetLive"; ids: number[] }
+  | { t: "setZoneRouting"; zone: number; projectorIds: number[] }
+  | { t: "setLaserZones"; laser: number; zoneIds: number[] }
   | { t: "setProjector"; id: number; patch: Partial<Projector> }
   | { t: "setSafety"; patch: Partial<StudioState["safety"]> }
   | { t: "setLiveControl"; key: keyof Master; value: number }
@@ -91,17 +94,41 @@ function setLaserAttr(l: Laser, attr: string, v: number): Laser {
 
 // Program-page position/size/rotation are Zone Live Control: copy each laser's values
 // into the live block of the zone it plays through.
-const ZONE_LIVE_CMDS = new Set(["setPosition", "setAttr", "applyPreset"]);
+const ZONE_LIVE_CMDS = new Set(["setPosition", "setAttr", "applyPreset", "resetLive", "setLaserZones"]);
+
+// Safety: a live position may never leave the safe area or sit inside an enabled mask.
+// Inside a mask the point is pushed out to the nearest mask edge.
+export function safePos(s: StudioState, p: Vec2): Vec2 {
+  const [x0, y0, x1, y1] = s.safety.safeArea;
+  let x = clamp(p.x, x0, x1), y = clamp(p.y, y0, y1);
+  for (const m of s.safety.masks) {
+    if (!m.enabled) continue;
+    const [a, b, c, d] = m.rect;
+    if (x > a && x < c && y > b && y < d) {
+      const opts: [number, number, number][] = [[x - a, a, y], [c - x, c, y], [y - b, x, b], [d - y, x, d]];
+      const ok = opts.filter(([, nx, ny]) => nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1).sort((u, v) => u[0] - v[0]);
+      if (ok.length) { x = ok[0][1]; y = ok[0][2]; }
+    }
+  }
+  return { x, y };
+}
+const safeLasers = (s: StudioState): StudioState => ({ ...s, lasers: s.lasers.map((l) => {
+  const q = safePos(s, l.pos);
+  return q.x === l.pos.x && q.y === l.pos.y ? l : { ...l, pos: q };
+}) });
 function syncZoneLive(s: StudioState): StudioState {
   return { ...s, zones: s.zones.map((z) => {
-    const l = s.lasers.find((x) => x.zoneId === z.id);
+    const l = s.lasers.find((x) => x.zoneIds.includes(z.id));
     return l ? { ...z, live: { ...z.live, posX: l.pos.x, posY: l.pos.y, sizeX: l.size.x, sizeY: l.size.y, rotation: l.rotation } } : z;
   }) };
 }
 
 export function reduce(s: StudioState, c: Command): StudioState {
   const next = reduceRaw(s, c);
-  return ZONE_LIVE_CMDS.has(c.t) && next !== s ? syncZoneLive(next) : next;
+  if (next === s) return s;
+  if (ZONE_LIVE_CMDS.has(c.t)) return syncZoneLive(safeLasers(next));
+  if (c.t === "setSafety") return syncZoneLive(safeLasers(next)); // tighter safety pulls live positions in
+  return next;
 }
 
 // Pure reducer: the "engine" for the mock and the reference semantics for real backends.
@@ -196,6 +223,10 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "setZone":
       return { ...s, zones: s.zones.map((z) => z.id !== c.zone ? z : {
         ...z, enabled: c.patch.enabled ?? z.enabled, live: { ...z.live, ...(c.patch.live ?? {}) } }) };
+    case "resetLive":
+      return { ...s, lasers: mapL(c.ids, (l) => ({ ...l, pos: { ...LIVE_DEFAULT.pos }, size: { ...LIVE_DEFAULT.size }, rotation: LIVE_DEFAULT.rotation })) };
+    case "setZoneRouting": return { ...s, zones: s.zones.map((z) => (z.id === c.zone ? { ...z, projectorIds: [...new Set(c.projectorIds)] } : z)) };
+    case "setLaserZones": return { ...s, lasers: s.lasers.map((l) => (l.id === c.laser ? { ...l, zoneIds: [...new Set(c.zoneIds)] } : l)) };
     case "setProjector": return { ...s, projectors: s.projectors.map((p) => (p.id === c.id ? { ...p, ...c.patch } : p)) };
     case "setSafety": {
       const safety = { ...s.safety, ...c.patch };
