@@ -354,10 +354,14 @@ export class LiveBackend implements Backend {
   }
 
   private async readNativeCalibration(zoneId: number) {
-    // Read the original calibration from BEYOND's built-in MoboLaser 8085.
-    // PangoScript OSC uses the opposite Y sign for some fields; do not mix.
+    // Read original calibration from MoboLaser, without involving the UI.
     const packet = await this.request("queryNativeZoneCalibration",
       { zone: zoneId }, "nativeZoneCalibration");
+    this.applyNativeCalibration(zoneId, packet);
+  }
+
+  private applyNativeCalibration(zoneId: number, packet: Packet) {
+    // Native MoboLaser Y signs are authoritative; PangoScript differs.
     const ugc = packet.ugc as Record<string, unknown> | undefined;
     const mesh = packet.mesh as Record<string, unknown> | undefined;
     if (!ugc || !mesh) throw new Error("BEYOND native calibration response is incomplete");
@@ -1026,6 +1030,14 @@ export class LiveBackend implements Backend {
         return;
       case "queryZoneUgc": {
         await this.readNativeCalibration(cmd.zone);
+        return;
+      }
+      case "setZoneUgc": {
+        const field = cmd.field.charAt(0).toLowerCase() + cmd.field.slice(1);
+        const packet = await this.request("setNativeZoneUgc",
+          { zone: cmd.zone, field, value: cmd.value }, "nativeZoneCalibration");
+        // Reflect native BEYOND's actual value, never just the send ACK.
+        this.applyNativeCalibration(cmd.zone, packet);
         return;
       }
       case "queryZoneGeometry": {

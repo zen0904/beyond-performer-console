@@ -3,7 +3,7 @@
 import {
   cueKey, defaultGeometry, LIVE_DEFAULT, attrFamily, type Cue, gridMesh, initialState,
   type Capability, type FxNode, type Zone, type Laser, type Master, type PoolKind, type Projector,
-  type ShapeObj, type StudioState, type Timeline, type Timecode, type Vec2, type ZoneGeometry,
+  type ShapeObj, type StudioState, type Timeline, type Timecode, type Vec2, type ZoneGeometry, type NativeUgcField,
 } from "./model";
 
 export type Command =
@@ -45,6 +45,7 @@ export type Command =
   | { t: "queryZoneBam"; zone: number }
   | { t: "queryZoneGeometry"; zone: number }
   | { t: "queryZoneUgc"; zone: number }
+  | { t: "setZoneUgc"; zone: number; field: NativeUgcField; value: number }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
   | { t: "setLaserZones"; laser: number; zoneIds: number[] }
@@ -169,6 +170,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "queryZoneBam":
     case "queryZoneGeometry":
     case "queryZoneUgc":
+    case "setZoneUgc":
     case "setNativeCuePoint":
     case "insertNativeCuePoint":
     case "deleteNativeCuePoint": return s;

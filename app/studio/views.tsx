@@ -833,11 +833,25 @@ export function ZonePage({ s, send, be }: P) {
           </div>}
           {z.nativeUgc && <div style={{ display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 6, marginTop: 8 }}>
-            {NATIVE_UGC_FIELDS.map((field) => (
-              <div className="muted" key={field}>
-                {field}: <strong>{z.nativeUgc?.[field]?.toFixed(3) ?? "—"}</strong>
-              </div>
-            ))}
+            {NATIVE_UGC_FIELDS.map((field) => {
+              const current = z.nativeUgc?.[field];
+              return <label className="muted" key={field}>
+                {field}
+                <input key={field + "-" + current?.toFixed(3)} type="number"
+                  step="any" style={{ display: "block", width: "100%", marginTop: 3 }}
+                  defaultValue={current?.toFixed(3) ?? ""}
+                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  onBlur={(e) => {
+                    const next = e.currentTarget.valueAsNumber;
+                    if (current === undefined) return;
+                    // Keep the native value visible until BEYOND confirms the write.
+                    e.currentTarget.value = current.toFixed(3);
+                    if (Number.isFinite(next) && Math.abs(next - current) > 0.0001) {
+                      send({ t: "setZoneUgc", zone: zid, field, value: next });
+                    }
+                  }} />
+              </label>;
+            })}
           </div>}
           {z.nativeGeometry && <>
             <div className="muted">Calculation order: {z.nativeGeometry.ugcFirst

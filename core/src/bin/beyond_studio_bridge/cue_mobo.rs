@@ -92,16 +92,54 @@ pub struct NativeZoneCalibration {
     pub mesh: Value,
 }
 
+const NATIVE_UGC_KEYS: [&str; 23] = [
+    "sizeX", "sizeY", "positionX", "positionY", "rotationZ",
+    "linearityX", "linearityY", "keystoneX", "keystoneY",
+    "pincussionX", "pincussionY", "pincussionOffsetX", "pincussionOffsetY",
+    "bowX", "bowY", "bowOffsetX", "bowOffsetY", "shearX", "shearY",
+    "symmetryX", "symmetryY", "symmetryOffsetX", "symmetryOffsetY",
+];
+
 pub fn read_zone_calibration(zone: u32, host: &str) -> Result<NativeZoneCalibration, String> {
     if zone == 0 {
         return Err("Native Zone IDs start at one".into());
     }
-    let index = zone - 1;
-    // A short-lived socket avoids stealing responses from the shared Cue
-    // thumbnail session; no extra service or persistent connection is created.
+    // Each request is short-lived and independent of the Cue thumbnails.
     let mut ws = connect_native(host)?;
-    request(&mut ws, json!({"Cmd":"ugc","ugc":{"index":index}}))?;
-    request(&mut ws, json!({"Cmd":"mesh","mesh":{"index":index}}))?;
+    fetch_zone_calibration(&mut ws, zone - 1)
+}
+
+/// BEYOND's native MoboLaser UGC accepts sparse updates; omitted calibration
+/// fields retain their original values. Never send the 'test' laser flag.
+pub fn write_zone_ugc_scalar(
+    zone: u32, field: &str, value: f64, host: &str,
+) -> Result<NativeZoneCalibration, String> {
+    if zone == 0 || !NATIVE_UGC_KEYS.contains(&field) || !value.is_finite() {
+        return Err("Invalid native BEYOND UGC field or value".into());
+    }
+    let index = zone - 1;
+    let mut patch = serde_json::Map::new();
+    patch.insert("index".into(), json!(index));
+    patch.insert(field.to_owned(), json!(value));
+    let mut ws = connect_native(host)?;
+    request(&mut ws, json!({"Cmd":"ugc","ugc":patch}))?;
+    // Same connection enforces write-then-read ordering through BEYOND.
+    let actual = fetch_zone_calibration(&mut ws, index)?;
+    let received = actual.ugc[field].as_f64()
+        .ok_or("BEYOND did not return edited native UGC field")?;
+    if (received - value).abs() > 0.05 {
+        return Err(format!(
+            "BEYOND native UGC did not apply {field}={value}, actual={received}"
+        ));
+    }
+    Ok(actual)
+}
+
+fn fetch_zone_calibration(ws: &mut MoboSocket, index: u32)
+    -> Result<NativeZoneCalibration, String>
+{
+    request(ws, json!({"Cmd":"ugc","ugc":{"index":index}}))?;
+    request(ws, json!({"Cmd":"mesh","mesh":{"index":index}}))?;
     let started = Instant::now();
     let mut ugc = None;
     let mut mesh = None;
