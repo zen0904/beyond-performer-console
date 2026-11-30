@@ -1,4 +1,8 @@
 #[cfg(windows)]
+#[path = "beyond_studio_bridge/midi_feedback.rs"]
+mod midi_feedback;
+
+#[cfg(windows)]
 use beyond_studio_core::{
     bam::apply_bam,
     framegen::build_frame,
@@ -1250,6 +1254,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let subscribers: Subscribers = Arc::new(Mutex::new(Vec::new()));
     spawn_feedback_pump(backend.clone(), subscribers.clone());
     spawn_render_pump(sdk.clone(), subscribers.clone());
+    #[cfg(windows)]
+    midi_feedback::spawn(subscribers.clone());
 
     let listener = TcpListener::bind(("0.0.0.0", bridge_port))?;
     println!(

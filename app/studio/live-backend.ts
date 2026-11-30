@@ -1,6 +1,7 @@
 "use client";
 
 import { CAPS, reduce, type Backend, type Command, type Feature } from "./backend";
+import { FX_FEEDBACK, MAIN_GRID_NOTES, type Layer } from "../performer-midi";
 import { initialState, type Capability, type StudioState } from "./model";
 
 type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
@@ -102,6 +103,10 @@ export class LiveBackend implements Backend {
       let p: Packet;
       try { p = JSON.parse(ev.data as string) as Packet; } catch { return; }
       if (p.type === "feedback") { this.onFeedback(p); return; }
+      if (p.type === "midi" && Array.isArray(p.midi)) {
+        this.onMidi(p.midi as number[]);
+        return;
+      }
       if (p.type === "renderState" && !p.requestId
         && p.renderId === "ZEN_Studio_Live" && p.error) {
         this.log("SDK renderer: " + String(p.error));
@@ -210,6 +215,7 @@ export class LiveBackend implements Backend {
     try {
       const sdk = await this.request("sdkStatus", {}, "sdkStatus");
       void this.queryLaserEnabled().catch(() => {});
+      void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
       const state = this.state;
       const nextTimeline = {
         ...state.timeline,
@@ -334,6 +340,35 @@ export class LiveBackend implements Backend {
       focusedCue: p.focusedCue ?? this.state.focusedCue,
       activePresets: p.activePresets ?? this.state.activePresets,
     });
+  }
+
+  private onMidi(midi: number[]) {
+    if (midi.length < 3) return;
+    const [status, note, rawValue] = midi.map((v) => v & 0xff);
+    const command = status & 0xf0;
+    const channel = (status & 0x0f) + 1;
+    const isOff = command === 0x80 || (command === 0x90 && rawValue === 0);
+    if (channel === 2 && (command === 0x90 || command === 0x80)
+        && note >= 1 && note <= 64) {
+      const layer = Math.ceil(note / 16) as Layer;
+      const slot = (note - 1) % 16 + 1;
+      const feedback = FX_FEEDBACK[layer];
+      const value = isOff ? 0 : rawValue;
+      const playing = value === feedback.playing;
+      const used = playing || value === feedback.used || value === feedback.focused;
+      this.emit({
+        ...this.state,
+        quickfx: this.state.quickfx.map((fx) => fx.layer === layer && fx.slot === slot
+          ? { ...fx, playing, used }
+          : fx),
+      });
+    } else if (channel === 1 && (command === 0x90 || command === 0x80)) {
+      const slot = MAIN_GRID_NOTES.indexOf(note as typeof MAIN_GRID_NOTES[number]) + 1;
+      const page = this.state.workspace.page;
+      if (slot < 1 || slot > 40 || !this.ready) return;
+      // MIDI on/off alone is not a reliable playback flag. Confirm with BEYOND.
+      void this.request("queryCue", { page, slot, kind: "playing" }).catch(() => {});
+    }
   }
 
   private onFeedback(packet: Packet) {
