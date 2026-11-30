@@ -342,9 +342,17 @@ mod imp {
         }
 
         pub fn set_channels(&self, channels: &[f32]) -> Result<(), SdkError> {
-            if channels.len() > 255 {
+            if channels.is_empty() || channels.len() > 255 {
                 return Err(SdkError::InvalidArgument(
-                    "BEYOND SDK accepts at most 255 channels".into(),
+                    "BEYOND SDK channel count must be 1..=255".into(),
+                ));
+            }
+            if channels
+                .iter()
+                .any(|value| !value.is_finite() || (*value != -1.0 && !(0.0..=1.0).contains(value)))
+            {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND SDK channel values must be -1 (ignore) or 0..=1".into(),
                 ));
             }
             let f: SetChannelsFn = self.symbol(b"ldbSetChannels\0", "ldbSetChannels")?;
@@ -356,11 +364,11 @@ mod imp {
         }
 
         pub fn timeline_play(&self) -> Result<(), SdkError> {
-            self.require_success(b"ldbTimelinePlay\0", "ldbTimelinePlay")
+            self.require_window_call(b"ldbTimelinePlay\0", "ldbTimelinePlay")
         }
 
         pub fn timeline_stop(&self) -> Result<(), SdkError> {
-            self.require_success(b"ldbTimelineStop\0", "ldbTimelineStop")
+            self.require_window_call(b"ldbTimelineStop\0", "ldbTimelineStop")
         }
 
         pub fn timeline_playing(&self) -> Result<bool, SdkError> {
@@ -423,6 +431,18 @@ mod imp {
             label: &'static str,
         ) -> Result<(), SdkError> {
             if self.call_no_arg(symbol, label)? <= 0 {
+                Err(SdkError::CallFailed(label))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn require_window_call(
+            &self,
+            symbol: &'static [u8],
+            label: &'static str,
+        ) -> Result<(), SdkError> {
+            if self.call_no_arg(symbol, label)? < 0 {
                 Err(SdkError::CallFailed(label))
             } else {
                 Ok(())
