@@ -172,6 +172,19 @@ export type Workspace = {
   pages: string[];
 };
 
+export type NativeCuePoint = {
+  x: number; y: number; z: number;
+  r: number; g: number; b: number; blanked: boolean;
+};
+
+export type NativeCueVectorFrame = {
+  index: number;
+  pointCount: number;
+  byteLength: number;
+  format: number;
+  points: NativeCuePoint[];
+};
+
 export type StudioState = {
   connected: boolean;
   paused: boolean;
@@ -186,6 +199,11 @@ export type StudioState = {
   focusedCue: string | null;
   cueMode: "single" | "multi";
   nativeFramePreview?: { page: number; slot: number; timeMs: number; dataUrl: string };
+  nativeCueVectors?: {
+    page: number; slot: number;
+    frames: NativeCueVectorFrame[];
+  };
+  nativeCuePointError?: string;
   shapes: ShapeObj[];
   frame: FrameSettings;
   fx: FxNode[];

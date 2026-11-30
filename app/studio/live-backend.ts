@@ -2,7 +2,7 @@
 
 import { CAPS, reduce, type Backend, type Command, type Feature } from "./backend";
 import { FX_FEEDBACK, MAIN_GRID_NOTES, type Layer } from "../performer-midi";
-import { initialState, type Capability, type StudioState } from "./model";
+import { initialState, type Capability, type NativeCueVectorFrame, type StudioState } from "./model";
 
 type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
 type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void };
@@ -771,6 +771,51 @@ export class LiveBackend implements Backend {
           void this.request("queryCue", {
             page: cmd.page, slot: cmd.slot, kind: "captionColor",
           }).catch((e: Error) => this.log("Cue caption readback: " + e.message));
+        }
+        return;
+      }
+      case "loadNativeCuePoints": {
+        try {
+          const packet = await this.request("queryNativeCueRawFrames", {
+            page: cmd.page, slot: cmd.slot,
+          }, "nativeCueRawFrames");
+          if (!Array.isArray(packet.frames)) {
+            throw new Error("BEYOND did not provide native Cue vector Frames");
+          }
+          this.emit({ ...this.state, nativeCueVectors: {
+            page: cmd.page, slot: cmd.slot,
+            frames: packet.frames as NativeCueVectorFrame[],
+          }, nativeCuePointError: undefined });
+        } catch (error) {
+          this.emit({ ...this.state, nativeCuePointError: (error as Error).message });
+        }
+        return;
+      }
+      case "setNativeCuePoint": {
+        const { t: _t, ...point } = cmd;
+        try {
+          await this.request("setNativeCuePoint", point);
+          const packet = await this.request("queryNativeCueRawFrames", {
+            page: cmd.page, slot: cmd.slot,
+          }, "nativeCueRawFrames");
+          if (!Array.isArray(packet.frames)) throw new Error("Native Cue readback unavailable");
+          this.emit({ ...this.state, nativeCueVectors: {
+            page: cmd.page, slot: cmd.slot,
+            frames: packet.frames as NativeCueVectorFrame[],
+          }, nativeCuePointError: undefined });
+          const preview = this.state.nativeFramePreview;
+          if (preview?.page === cmd.page && preview.slot === cmd.slot) {
+            const image = await this.request("queryNativeCueFrame", {
+              page: cmd.page, slot: cmd.slot, timeMs: preview.timeMs,
+            }, "nativeCueFrame");
+            if (typeof image.pngBase64 === "string") {
+              this.emit({ ...this.state, nativeFramePreview: {
+                ...preview, dataUrl: "data:image/png;base64," + image.pngBase64,
+              } });
+            }
+          }
+        } catch (error) {
+          this.emit({ ...this.state, nativeCuePointError: (error as Error).message });
         }
         return;
       }

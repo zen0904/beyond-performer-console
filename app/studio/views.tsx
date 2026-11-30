@@ -4,7 +4,7 @@ import type { Backend, Command, Feature } from "./backend";
 import {
   cueKey, gridMesh, hasLiveOffset, attrFamily,
   type Cue, type FxCategory, type Laser, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
-  type StudioState, type Vec2, type ZoneGeometry,
+  type NativeCueVectorFrame, type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
 import { Btn, CapBadge, Encoder, Fader, Tabs, XYPad } from "./controls";
 
@@ -256,6 +256,107 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
 }
 
 const CUE_SWATCH = ["#ff3b3b", "#ffb020", "#f4e04d", "#3ddc6a", "#2fd2e0", "#3b7bff", "#a35bff", "#ff4fd8", "#ffffff"];
+
+function NativeFrameVectors({ frame, selected, onSelect }: {
+  frame: NativeCueVectorFrame;
+  selected: number;
+  onSelect: (index: number) => void;
+}) {
+  const p = frame.points[selected - 1];
+  const selectPoint = (event: React.PointerEvent<SVGSVGElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width * 16384 - 8192;
+    const y = 8192 - (event.clientY - bounds.top) / bounds.height * 16384;
+    let nearest = 0;
+    let distance = Infinity;
+    frame.points.forEach((point, index) => {
+      const dx = point.x - x;
+      const dy = point.y - y;
+      const d = dx * dx + dy * dy;
+      if (d < distance) { distance = d; nearest = index; }
+    });
+    onSelect(nearest + 1);
+  };
+  return <svg className="native-vector-canvas" viewBox="-8192 -8192 16384 16384"
+    aria-label="Native BEYOND Frame vectors, tap to select point"
+    onPointerDown={selectPoint}>
+    <line x1={-8192} y1={0} x2={8192} y2={0} stroke="#303030" strokeWidth={15} />
+    <line x1={0} y1={-8192} x2={0} y2={8192} stroke="#303030" strokeWidth={15} />
+    {frame.points.map((point, index) => {
+      if (!index || point.blanked) return null;
+      const prev = frame.points[index - 1];
+      return <line key={index} x1={prev.x} y1={-prev.y} x2={point.x} y2={-point.y}
+        stroke={`rgb(${point.r},${point.g},${point.b})`} strokeWidth={27} strokeLinecap="round" />;
+    })}
+    {p && <circle cx={p.x} cy={-p.y} r={100} fill="none"
+      stroke="#70d5ff" strokeWidth={33} />}
+  </svg>;
+}
+
+function NativeCuePointEditor({ s, send, cue }: {
+  s: StudioState; send: (c: Command) => void; cue: Cue;
+}) {
+  const [frameIndex, setFrameIndex] = useState(1);
+  const [pointIndex, setPointIndex] = useState(1);
+  const [draft, setDraft] = useState({ x: "", y: "", z: "", r: "", g: "", b: "", blanked: false });
+  const vectors = s.nativeCueVectors?.page === cue.page
+    && s.nativeCueVectors.slot === cue.slot ? s.nativeCueVectors : undefined;
+  const frame = vectors?.frames.find((f) => f.index === frameIndex);
+  const point = frame?.points[pointIndex - 1];
+  useEffect(() => {
+    send({ t: "loadNativeCuePoints", page: cue.page, slot: cue.slot });
+  }, [cue.page, cue.slot]);
+  useEffect(() => {
+    if (!point) return;
+    setDraft({
+      x: String(point.x), y: String(point.y), z: String(point.z),
+      r: String(point.r), g: String(point.g), b: String(point.b), blanked: point.blanked,
+    });
+  }, [point]);
+  const numeric = (key: "x" | "y" | "z" | "r" | "g" | "b") => (
+    <label key={key}>{key.toUpperCase()}
+      <input type="number" value={draft[key]} step={key === "x" || key === "y" || key === "z" ? "any" : "1"}
+        min={key === "r" || key === "g" || key === "b" ? 0 : undefined}
+        max={key === "r" || key === "g" || key === "b" ? 255 : undefined}
+        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))} />
+    </label>
+  );
+  return <div className="panel">
+    <div className="tool-title">BEYOND native Frame · editable points</div>
+    {!vectors ? <span className="muted">Reading original Cue points…</span> : <>
+      <div className="ce-grid">
+        <label>Frame
+          <select value={frameIndex} onChange={(e) => { setFrameIndex(Number(e.target.value)); setPointIndex(1); }}>
+            {vectors.frames.map((f) => <option key={f.index} value={f.index}>Frame {f.index} · {f.pointCount} points</option>)}
+          </select>
+        </label>
+        <label>Point
+          <input type="number" min={1} max={frame?.pointCount ?? 1}
+            value={pointIndex}
+            onChange={(e) => setPointIndex(Math.max(1, Math.min(frame?.pointCount ?? 1, Number(e.target.value) || 1)))} />
+        </label>
+      </div>
+      {frame && <NativeFrameVectors frame={frame} selected={pointIndex} onSelect={setPointIndex} />}
+      {point && <div className="ce-grid native-point-fields">
+        {(["x", "y", "z", "r", "g", "b"] as const).map(numeric)}
+        <label>Blanked
+          <input type="checkbox" checked={draft.blanked}
+            onChange={(e) => setDraft((d) => ({ ...d, blanked: e.target.checked }))} />
+        </label>
+        <Btn kind="go" onClick={() => send({
+          t: "setNativeCuePoint", page: cue.page, slot: cue.slot,
+          frame: frameIndex, point: pointIndex,
+          x: Number(draft.x), y: Number(draft.y), z: Number(draft.z),
+          r: Number(draft.r), g: Number(draft.g), b: Number(draft.b),
+          blanked: draft.blanked,
+        })}>Write point into BEYOND Cue</Btn>
+      </div>}
+      <span className="muted">{vectors.frames.length} native Frames · {vectors.frames.reduce((total, f) => total + f.pointCount, 0)} native points</span>
+    </>}
+    {s.nativeCuePointError && <p className="muted">{s.nativeCuePointError}</p>}
+  </div>;
+}
+
 function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Command) => void; cue: Cue; onClose: () => void }) {
   const set = (patch: Partial<Cue>) => send({ t: "setCue", page: cue.page, slot: cue.slot, patch });
   const rows = Object.entries(cue.content);
@@ -297,6 +398,7 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
             onChange={(e) => setFrameTimeMs(Math.max(0, Math.trunc(Number(e.target.value))))} /></label>
           <span className="muted">Original BEYOND-rendered PNG, not editable vector points</span>
         </div>}
+        {hasNativeFrame && <NativeCuePointEditor s={s} send={send} cue={cue} />}
         <div className="ce-grid">
           <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>

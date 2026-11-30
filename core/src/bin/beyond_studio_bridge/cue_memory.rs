@@ -1,4 +1,16 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativePointEdit {
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub z: Option<f64>,
+    pub r: Option<u8>,
+    pub g: Option<u8>,
+    pub b: Option<u8>,
+    pub blanked: Option<bool>,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -9,12 +21,143 @@ pub struct NativePointXY {
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NativePoint {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub blanked: bool,
+}
+
+fn decode_pangolin_0x65(data: &[u8], count: u32) -> Result<Vec<NativePoint>, String> {
+    if data.len() < 13 || data[..3] != [0x71, 0x19, 0x3f] {
+        return Err("0x65 Frame header not recognized".into());
+    }
+    let mut pos = 3usize;
+    let take_i16 = |pos: &mut usize| -> Result<i16, String> {
+        if *pos + 2 > data.len() {
+            return Err("Native point coordinate truncated".into());
+        }
+        let value = i16::from_le_bytes([data[*pos], data[*pos + 1]]);
+        *pos += 2;
+        Ok(value)
+    };
+    let mut x = take_i16(&mut pos)?;
+    let mut y = take_i16(&mut pos)?;
+    let mut z = take_i16(&mut pos)?;
+    let mut color = u32::from_le_bytes(data[pos..pos + 4].try_into().unwrap()) & 0x00ff_ffff;
+    pos += 4;
+    let mut points = Vec::with_capacity(count as usize);
+    for _ in 0..count {
+        if pos >= data.len() {
+            return Err("Native Frame point stream truncated".into());
+        }
+        let mask = data[pos];
+        pos += 1;
+        if mask & 0xf0 != 0 {
+            return Err(format!("Unsupported 0x65 point mask 0x{mask:02x}"));
+        }
+        if mask & 1 != 0 { x = take_i16(&mut pos)?; }
+        if mask & 2 != 0 { y = take_i16(&mut pos)?; }
+        if mask & 4 != 0 { z = take_i16(&mut pos)?; }
+        if mask & 8 != 0 {
+            if pos + 3 > data.len() {
+                return Err("Native Frame RGB data truncated".into());
+            }
+            color = u32::from(data[pos])
+                | (u32::from(data[pos + 1]) << 8)
+                | (u32::from(data[pos + 2]) << 16);
+            pos += 3;
+        }
+        points.push(NativePoint {
+            x: f64::from(x) / 4.096,
+            y: f64::from(y) / 4.096,
+            z: f64::from(z) / 4.096,
+            r: (color & 0xff) as u8,
+            g: ((color >> 8) & 0xff) as u8,
+            b: ((color >> 16) & 0xff) as u8,
+            blanked: color == 0,
+        });
+    }
+    Ok(points)
+}
+
+fn encode_pangolin_0x65(
+    points: &[NativePoint],
+    original: &[u8],
+) -> Result<Vec<u8>, String> {
+    if points.is_empty() || original.len() < 14 {
+        return Err("Empty native Pangolin Frame".into());
+    }
+    let integer = |value: f64| -> Result<i16, String> {
+        let native = (value * 4.096).round();
+        if !native.is_finite() || native < f64::from(i16::MIN) || native > f64::from(i16::MAX) {
+            return Err("Frame coordinate is outside native signed 16-bit XY/Z".into());
+        }
+        Ok(native as i16)
+    };
+    let coordinates = |point: &NativePoint| -> Result<(i16, i16, i16, u32), String> {
+        Ok((
+            integer(point.x)?,
+            integer(point.y)?,
+            integer(point.z)?,
+            if point.blanked {
+                0
+            } else {
+                u32::from(point.r)
+                    | (u32::from(point.g) << 8)
+                    | (u32::from(point.b) << 16)
+            },
+        ))
+    };
+    let first = coordinates(&points[0])?;
+    let mut output = Vec::with_capacity(original.len());
+    output.extend_from_slice(&original[..3]);
+    output.extend_from_slice(&first.0.to_le_bytes());
+    output.extend_from_slice(&first.1.to_le_bytes());
+    output.extend_from_slice(&first.2.to_le_bytes());
+    output.extend_from_slice(&(first.3 | (u32::from(original[12]) << 24)).to_le_bytes());
+    let mut previous = first;
+    for point in points {
+        let current = coordinates(point)?;
+        let mask = u8::from(current.0 != previous.0)
+            | (u8::from(current.1 != previous.1) << 1)
+            | (u8::from(current.2 != previous.2) << 2)
+            | (u8::from(current.3 != previous.3) << 3);
+        output.push(mask);
+        if mask & 1 != 0 {
+            output.extend_from_slice(&current.0.to_le_bytes());
+        }
+        if mask & 2 != 0 {
+            output.extend_from_slice(&current.1.to_le_bytes());
+        }
+        if mask & 4 != 0 {
+            output.extend_from_slice(&current.2.to_le_bytes());
+        }
+        if mask & 8 != 0 {
+            output.extend_from_slice(&[
+                current.3 as u8,
+                (current.3 >> 8) as u8,
+                (current.3 >> 16) as u8,
+            ]);
+        }
+        previous = current;
+    }
+    output.extend_from_slice(&original[original.len() - 1..]);
+    Ok(output)
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NativeRawFrame {
     pub index: u32,
     pub point_count: u32,
     pub byte_length: u32,
     pub format: u32,
     pub first_point: Option<NativePointXY>,
+    pub points: Vec<NativePoint>,
     pub raw_base64: String,
 }
 
@@ -32,9 +175,19 @@ pub fn read_native_raw_cue(_page: u32, _slot: u32) -> Result<NativeRawCue, Strin
     Err("Native Cue memory reader requires the Windows BEYOND process".into())
 }
 
+#[cfg(not(windows))]
+pub fn set_native_cue_point(
+    _page: u32, _slot: u32, _frame: u32, _point: u32, _edit: NativePointEdit
+) -> Result<(), String> {
+    Err("Native Cue point editing requires Windows BEYOND".into())
+}
+
 #[cfg(windows)]
 mod windows {
-    use super::{NativePointXY, NativeRawCue, NativeRawFrame};
+    use super::{
+        decode_pangolin_0x65, encode_pangolin_0x65, NativePointEdit, NativePointXY,
+        NativeRawCue, NativeRawFrame,
+    };
     use std::{
         ffi::c_void,
         mem,
@@ -86,6 +239,13 @@ mod windows {
             size: usize,
             bytes_read: *mut usize,
         ) -> i32;
+        fn WriteProcessMemory(
+            process: *mut c_void,
+            address: *mut c_void,
+            source: *const c_void,
+            size: usize,
+            bytes_written: *mut usize,
+        ) -> i32;
     }
 
     struct Process(*mut c_void);
@@ -128,6 +288,22 @@ mod windows {
         };
         bytes.truncate(got);
         bytes
+    }
+    fn write(process: &Process, address: usize, bytes: &[u8]) -> Result<(), String> {
+        let mut written = 0;
+        let result = unsafe {
+            WriteProcessMemory(
+                process.0,
+                address as *mut c_void,
+                bytes.as_ptr() as *const c_void,
+                bytes.len(),
+                &mut written,
+            )
+        };
+        if result == 0 || written != bytes.len() {
+            return Err("Windows failed to update the BEYOND Frame memory".into());
+        }
+        Ok(())
     }
     fn u64_at(process: &Process, address: usize) -> Option<u64> {
         let data = read(process, address, 8);
@@ -234,6 +410,89 @@ mod windows {
         Ok(pointer)
     }
 
+    pub fn set_native_cue_point(
+        page: u32,
+        slot: u32,
+        frame_index: u32,
+        point_index: u32,
+        edit: NativePointEdit,
+    ) -> Result<(), String> {
+        let pid = beyond_pid()?;
+        let handle = unsafe { OpenProcess(0x0438, 0, pid) };
+        if handle.is_null() {
+            return Err("Cannot open BEYOND for native memory writing".into());
+        }
+        let process = Process(handle);
+        let root = workspace(&process, pid)?;
+        let pages = u32_at(&process, root + 0xc1).ok_or("Workspace count unavailable")?;
+        if !(1..=pages).contains(&page) || !(1..=256).contains(&slot) {
+            return Err("Native Cue page/slot invalid".into());
+        }
+        let pg = u64_at(&process, root + 0xc5 + (page - 1) as usize * 8)
+            .ok_or("Page pointer unavailable")? as usize;
+        if class_name(&process, pg).as_deref() != Some("TlxPage") {
+            return Err("Not a BEYOND Page".into());
+        }
+        let cue = u64_at(&process, pg + 0xdd + (slot - 1) as usize * 8)
+            .ok_or("Cue pointer unavailable")? as usize;
+        if class_name(&process, cue).as_deref() != Some("TlxCue") {
+            return Err("Not a BEYOND Cue".into());
+        }
+        let image = u64_at(&process, cue + 0x115).ok_or("Cue Image unavailable")? as usize;
+        if class_name(&process, image).as_deref() != Some("TBoxList") {
+            return Err("Native Frame list unavailable".into());
+        }
+        let total = u32_at(&process, image + 0xc8).ok_or("Frame count unavailable")?;
+        if !(1..=total).contains(&frame_index) {
+            return Err("Frame index unavailable".into());
+        }
+        let list = u64_at(&process, image + 0xc0).ok_or("Frame list unavailable")? as usize;
+        let frame = u64_at(&process, list + (frame_index - 1) as usize * 8)
+            .ok_or("Frame pointer unavailable")? as usize;
+        if class_name(&process, frame).as_deref() != Some("TBoxEx") {
+            return Err("Not a BEYOND Frame".into());
+        }
+        let count = u32_at(&process, frame + 0xd0).ok_or("Point count unavailable")?;
+        if !(1..=count).contains(&point_index) {
+            return Err("Point index unavailable".into());
+        }
+        let length = u32_at(&process, frame + 0xd4).ok_or("Frame size unavailable")? as usize;
+        if u32_at(&process, frame + 0xd8) != Some(0x65) {
+            return Err("Frame encoding is not Pangolin 0x65".into());
+        }
+        let data = u64_at(&process, frame + 0xc8).ok_or("Frame data unavailable")? as usize;
+        let original = read(&process, data, length);
+        if original.len() != length {
+            return Err("Cannot read the complete original Frame".into());
+        }
+        let mut points = decode_pangolin_0x65(&original, count)?;
+        let edited = &mut points[(point_index - 1) as usize];
+        if let Some(x) = edit.x { edited.x = x; }
+        if let Some(y) = edit.y { edited.y = y; }
+        if let Some(z) = edit.z { edited.z = z; }
+        if let Some(r) = edit.r { edited.r = r; }
+        if let Some(g) = edit.g { edited.g = g; }
+        if let Some(b) = edit.b { edited.b = b; }
+        if let Some(blanked) = edit.blanked { edited.blanked = blanked; }
+        // Keep native Delphi-owned memory: never swap its pointer for a buffer
+        // allocated by Windows rather than BEYOND's own memory manager.
+        let encoded = encode_pangolin_0x65(&points, &original)?;
+        if encoded.len() > original.len() {
+            return Err(format!(
+                "Frame requires {} bytes but BEYOND has {}: native buffer resize not yet implemented",
+                encoded.len(), original.len(),
+            ));
+        }
+        if encoded == original {
+            return Ok(());
+        }
+        write(&process, data, &encoded)?;
+        if encoded.len() != length {
+            write(&process, frame + 0xd4, &(encoded.len() as u32).to_le_bytes())?;
+        }
+        Ok(())
+    }
+
     pub fn read_native_raw_cue(page: u32, slot: u32) -> Result<NativeRawCue, String> {
         let pid = beyond_pid()?;
         let handle = unsafe { OpenProcess(0x0410, 0, pid) };
@@ -284,9 +543,8 @@ mod windows {
             if bytes.len() != length as usize {
                 return Err("Incomplete native Frame read".into());
             }
-            // The leading absolute XY pair of Pangolin format 0x65 has been
-            // matched against BEYOND's Advanced Frame Editor for four frames.
-            // The remaining point deltas and color flags are not decoded yet.
+            // Pangolin 0x65 header and the full opcode mask were matched
+            // against the native Advanced Frame Editor's decompressed points.
             let first_point = if format == 0x65
                 && bytes.len() >= 7
                 && bytes[..3] == [0x71, 0x19, 0x3f]
@@ -297,12 +555,18 @@ mod windows {
             } else {
                 None
             };
+            let decoded = if format == 0x65 {
+                decode_pangolin_0x65(&bytes, points)?
+            } else {
+                Vec::new()
+            };
             frames.push(NativeRawFrame {
                 index: i + 1,
                 point_count: points,
                 byte_length: length,
                 format,
                 first_point,
+                points: decoded,
                 raw_base64: crate::cue_mobo::encode_base64(&bytes),
             });
         }
@@ -316,4 +580,4 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::read_native_raw_cue;
+pub use windows::{read_native_raw_cue, set_native_cue_point};

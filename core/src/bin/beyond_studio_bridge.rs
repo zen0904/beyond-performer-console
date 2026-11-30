@@ -112,6 +112,15 @@ enum ClientPacket {
         page: u32,
         slot: u32,
     },
+    SetNativeCuePoint {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        frame: u32,
+        point: u32,
+        #[serde(flatten)]
+        edit: cue_memory::NativePointEdit,
+    },
     QueryObject {
         request_id: String,
         property: String,
@@ -1671,6 +1680,15 @@ fn handle_packet(
                 Err(error) => Some(error_packet(Some(request_id), error)),
             }
         }
+        ClientPacket::SetNativeCuePoint {
+            request_id, page, slot, frame, point, edit,
+        } => match cue_memory::set_native_cue_point(page, slot, frame, point, edit) {
+            Ok(()) => Some(ServerPacket::Ack {
+                protocol: PROTOCOL,
+                request_id: Some(request_id),
+            }),
+            Err(error) => Some(error_packet(Some(request_id), error)),
+        },
         ClientPacket::QueryNativeZoneDistribution { request_id, zone } => {
             #[cfg(windows)]
             let result = zone_ui::read_distribution(zone, || {
