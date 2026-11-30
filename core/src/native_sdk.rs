@@ -419,7 +419,10 @@ mod imp {
             label: &'static str,
         ) -> Result<(), SdkError> {
             let result = self.send_core(offset, wparam)?;
-            if result <= 0 {
+            // Pangolin's public wrappers return the raw SendMessage result.
+            // The transport-level failure sentinel is -1; zero can be a valid
+            // command result, so do not turn it into a fake failure here.
+            if result < 0 {
                 Err(SdkError::CallFailed(label))
             } else {
                 Ok(())
