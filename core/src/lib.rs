@@ -2,6 +2,7 @@
 
 pub mod bam;
 pub mod beyond;
+pub mod fb4;
 pub mod framegen;
 pub mod fx;
 pub mod osc;

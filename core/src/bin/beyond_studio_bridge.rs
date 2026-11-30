@@ -7,6 +7,7 @@ use beyond_studio_core::{
 };
 use beyond_studio_core::{
     bam::BamMap,
+    fb4::Fb4Client,
     framegen::{FrameSettings, ShapeObj},
     fx::FxNode,
     programmer::{
@@ -110,6 +111,14 @@ enum ClientPacket {
     SdkChannels {
         request_id: String,
         values: Vec<f32>,
+    },
+    Fb4ColorLevels {
+        request_id: String,
+        host: String,
+        serial: String,
+        r: f32,
+        g: f32,
+        b: f32,
     },
     StreamFrame {
         request_id: String,
@@ -1312,6 +1321,22 @@ fn handle_packet(
                 )),
             }
         }
+        ClientPacket::Fb4ColorLevels {
+            request_id,
+            host,
+            serial,
+            r,
+            g,
+            b,
+        } => match Fb4Client::connect(&host, &serial)
+            .and_then(|client| client.set_color_levels(r, g, b))
+        {
+            Ok(()) => Some(ServerPacket::Ack {
+                protocol: PROTOCOL,
+                request_id: Some(request_id),
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e.to_string())),
+        },
         ClientPacket::SdkStatus { request_id } => match sdk.lock().unwrap().as_ref() {
             Some(runtime) => Some(runtime.status_packet(request_id)),
             None => Some(ServerPacket::SdkStatus {
