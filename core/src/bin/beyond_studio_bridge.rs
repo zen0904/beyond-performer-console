@@ -9,6 +9,9 @@ use beyond_studio_core::{
     bam::BamMap,
     framegen::{FrameSettings, ShapeObj},
     fx::FxNode,
+    programmer::{
+        LaserChange, ProgrammerCommand, ProgrammerEngine, ProgrammerResult, ProgrammerState,
+    },
     showfile::{load_show, save_show},
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
 };
@@ -133,6 +136,17 @@ enum ClientPacket {
         request_id: String,
         path: String,
     },
+    LoadProgrammer {
+        request_id: String,
+        state: ProgrammerState,
+    },
+    ProgrammerCommand {
+        request_id: String,
+        command: ProgrammerCommand,
+    },
+    ProgrammerState {
+        request_id: String,
+    },
     Capabilities {
         #[serde(default)]
         request_id: Option<String>,
@@ -222,6 +236,12 @@ enum ServerPacket {
         saved_at_unix_ms: u128,
         state: serde_json::Value,
     },
+    ProgrammerState {
+        protocol: &'static str,
+        request_id: String,
+        state: ProgrammerState,
+        laser_changes: Vec<LaserChange>,
+    },
     Capabilities {
         protocol: &'static str,
         request_id: Option<String>,
@@ -237,6 +257,7 @@ struct CapabilityItem {
 
 type SharedBackend = Arc<Mutex<BeyondBackend>>;
 type SharedSdk = Arc<Mutex<Option<SdkRuntime>>>;
+type SharedProgrammer = Arc<Mutex<Option<ProgrammerEngine>>>;
 type Subscribers = Arc<Mutex<Vec<mpsc::Sender<String>>>>;
 
 #[cfg(windows)]
@@ -803,6 +824,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let backend = Arc::new(Mutex::new(backend));
     let sdk = Arc::new(Mutex::new(sdk_runtime));
+    let programmer: SharedProgrammer = Arc::new(Mutex::new(None));
     let subscribers: Subscribers = Arc::new(Mutex::new(Vec::new()));
     spawn_feedback_pump(backend.clone(), subscribers.clone());
     spawn_render_pump(sdk.clone(), subscribers.clone());
@@ -822,10 +844,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(stream) => {
                 let backend = backend.clone();
                 let sdk = sdk.clone();
+                let programmer = programmer.clone();
                 let subscribers = subscribers.clone();
                 let host = beyond_host.clone();
                 thread::spawn(move || {
-                    if let Err(e) = serve_client(stream, backend, sdk, subscribers, host) {
+                    if let Err(e) =
+                        serve_client(stream, backend, sdk, programmer, subscribers, host)
+                    {
                         eprintln!("bridge client ended: {e}");
                     }
                 });
@@ -840,6 +865,7 @@ fn serve_client(
     stream: TcpStream,
     backend: SharedBackend,
     sdk: SharedSdk,
+    programmer: SharedProgrammer,
     subscribers: Subscribers,
     beyond_host: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -859,7 +885,9 @@ fn serve_client(
 
         match ws.read() {
             Ok(Message::Text(text)) => {
-                if let Some(packet) = handle_packet(&text, &backend, &sdk, &beyond_host) {
+                if let Some(packet) =
+                    handle_packet(&text, &backend, &sdk, &programmer, &beyond_host)
+                {
                     send_packet(&mut ws, &packet)?;
                 }
             }
@@ -885,6 +913,7 @@ fn handle_packet(
     raw: &str,
     backend: &SharedBackend,
     sdk: &SharedSdk,
+    programmer: &SharedProgrammer,
     beyond_host: &str,
 ) -> Option<ServerPacket> {
     let value: serde_json::Value = match serde_json::from_str(raw) {
@@ -1217,6 +1246,75 @@ fn handle_packet(
                 format!("load show failed: {e}"),
             )),
         },
+        ClientPacket::LoadProgrammer { request_id, state } => {
+            let state = {
+                let mut guard = programmer.lock().unwrap();
+                *guard = Some(ProgrammerEngine::new(state));
+                guard.as_ref().unwrap().state.clone()
+            };
+            Some(ServerPacket::ProgrammerState {
+                protocol: PROTOCOL,
+                request_id,
+                state,
+                laser_changes: Vec::new(),
+            })
+        }
+        ClientPacket::ProgrammerState { request_id } => {
+            let guard = programmer.lock().unwrap();
+            match guard.as_ref() {
+                Some(engine) => Some(ServerPacket::ProgrammerState {
+                    protocol: PROTOCOL,
+                    request_id,
+                    state: engine.state.clone(),
+                    laser_changes: Vec::new(),
+                }),
+                None => Some(error_packet(
+                    Some(request_id),
+                    "programmer state is not loaded".into(),
+                )),
+            }
+        }
+        ClientPacket::ProgrammerCommand {
+            request_id,
+            command,
+        } => {
+            let (before, result) = {
+                let mut guard = programmer.lock().unwrap();
+                let Some(engine) = guard.as_mut() else {
+                    return Some(error_packet(
+                        Some(request_id),
+                        "programmer state is not loaded".into(),
+                    ));
+                };
+                let before = engine.state.clone();
+                let result = engine.apply(&command);
+                (before, result)
+            };
+
+            let hardware_commands = match programmer_hardware_commands(&before, &result) {
+                Ok(commands) => commands,
+                Err(error) => {
+                    if let Some(engine) = programmer.lock().unwrap().as_mut() {
+                        engine.state = before;
+                    }
+                    return Some(error_packet(Some(request_id), error));
+                }
+            };
+
+            if let Err(error) = send_programmer_hardware(backend, &hardware_commands) {
+                if let Some(engine) = programmer.lock().unwrap().as_mut() {
+                    engine.state = before;
+                }
+                return Some(error_packet(Some(request_id), error));
+            }
+
+            Some(ServerPacket::ProgrammerState {
+                protocol: PROTOCOL,
+                request_id,
+                state: result.state,
+                laser_changes: result.laser_changes,
+            })
+        }
         ClientPacket::Capabilities { request_id } => Some(ServerPacket::Capabilities {
             protocol: PROTOCOL,
             request_id,
@@ -1280,6 +1378,93 @@ fn hello_packet(backend: &SharedBackend, sdk: &SharedSdk, beyond_host: String) -
         sdk: sdk_enabled,
         capabilities: capabilities(&backend, sdk_enabled),
     }
+}
+
+fn programmer_hardware_commands(
+    before: &ProgrammerState,
+    result: &ProgrammerResult,
+) -> Result<Vec<Command>, String> {
+    let mut out = Vec::new();
+
+    if before.selection != result.state.selection {
+        out.push(Command::SelectLasers(result.state.selection.clone()));
+    }
+
+    for change in &result.laser_changes {
+        let p = &change.patch;
+        if p.zone_ids.is_some() {
+            return Err(
+                "programmer zone routing changes are not wired here; use setLaserZones/setZoneRouting"
+                    .into(),
+            );
+        }
+        if p.fx.as_ref().is_some_and(|fx| !fx.is_empty()) {
+            return Err(
+                "legacy per-laser FX preset cannot be mapped safely; use the FxNode renderer"
+                    .into(),
+            );
+        }
+
+        if let Some(pos) = p.pos {
+            out.push(Command::SetPosition {
+                ids: vec![change.id],
+                x: pos.x,
+                y: pos.y,
+            });
+        }
+        if let Some(size) = p.size {
+            out.push(Command::SetAttr {
+                ids: vec![change.id],
+                attr: "sizeX".into(),
+                value: size.x,
+            });
+            out.push(Command::SetAttr {
+                ids: vec![change.id],
+                attr: "sizeY".into(),
+                value: size.y,
+            });
+        }
+        if let Some(rotation) = p.rotation {
+            out.push(Command::SetAttr {
+                ids: vec![change.id],
+                attr: "rotation".into(),
+                value: rotation,
+            });
+        }
+        if let Some(zoom) = p.zoom {
+            out.push(Command::SetAttr {
+                ids: vec![change.id],
+                attr: "zoom".into(),
+                value: zoom,
+            });
+        }
+        if let Some(color) = p.color {
+            for (attr, value) in [
+                ("r", color.r),
+                ("g", color.g),
+                ("b", color.b),
+                ("a", color.a),
+            ] {
+                out.push(Command::SetAttr {
+                    ids: vec![change.id],
+                    attr: attr.into(),
+                    value,
+                });
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn send_programmer_hardware(backend: &SharedBackend, commands: &[Command]) -> Result<(), String> {
+    let mut backend = backend.lock().unwrap();
+    for command in commands {
+        backend
+            .send(command)
+            .map_err(|e| format!("BEYOND programmer sync failed: {e:?}"))?;
+    }
+    Ok(())
 }
 
 fn capabilities(backend: &BeyondBackend, sdk_enabled: bool) -> Vec<CapabilityItem> {

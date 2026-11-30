@@ -6,6 +6,7 @@ pub mod framegen;
 pub mod fx;
 pub mod osc;
 pub mod pangoscript;
+pub mod programmer;
 pub mod sdk;
 pub mod showfile;
 
