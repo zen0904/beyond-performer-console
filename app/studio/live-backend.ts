@@ -74,9 +74,12 @@ export class LiveBackend implements Backend {
   private seq = 0;
   private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private pending = new Map<string, Pending>();
-  private projectorQueries = new Map<string, number>();
+  private projectorQueries = new Map<string, { id: number; seen: Set<string> }>();
   // Actual BEYOND 5.5 Zone names and single assigned ProjectorIndex.
-  private zoneQueries = new Map<string, { id: number; field: "Name" | "ProjectorIndex" }>();
+  private zoneQueries = new Map<string, {
+    id: number; field: "Name" | "ProjectorIndex" | "SizeX" | "SizeY"
+      | "PositionX" | "PositionY" | "Brightness"
+  }>();
   private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" | "animationSpeed" }>();
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
@@ -251,7 +254,9 @@ export class LiveBackend implements Backend {
   private request(type: string, data: Record<string, unknown>, kind = "ack"): Promise<Packet> {
     if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Windows bridge offline"));
     const requestId = this.clientTag + "_" + (++this.seq);
-    if (type === "queryProjector") this.projectorQueries.set(requestId, Number(data.id));
+    if (type === "queryProjector") this.projectorQueries.set(requestId, {
+      id: Number(data.id), seen: new Set<string>(),
+    });
     if (type === "queryCue") {
       this.cueQueries.set(requestId, {
         page: Number(data.page), slot: Number(data.slot),
@@ -262,8 +267,11 @@ export class LiveBackend implements Backend {
       const nativeCue = /^WS\.(\d+)\.(\d+)\.(CueType|AnimationSpeed)$/.exec(data.property);
       if (nativeCue) this.cueQueries.set(requestId, { page: Number(nativeCue[1]) + 1, slot: Number(nativeCue[2]) + 1,
         kind: nativeCue[3] === "CueType" ? "cueType" : "animationSpeed" });
-      const zone = /^Zone\.(\d+)\.(Name|ProjectorIndex)$/.exec(data.property);
-      if (zone) this.zoneQueries.set(requestId, { id: Number(zone[1]) + 1, field: zone[2] as "Name" | "ProjectorIndex" });
+      const zone = /^Zone\.(\d+)\.(Name|ProjectorIndex|SizeX|SizeY|PositionX|PositionY|Brightness)$/.exec(data.property);
+      if (zone) this.zoneQueries.set(requestId, {
+        id: Number(zone[1]) + 1,
+        field: zone[2] as "Name" | "ProjectorIndex" | "SizeX" | "SizeY" | "PositionX" | "PositionY" | "Brightness",
+      });
     }
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
     if (type === "queryObject" && data.property === "Status.LaserEnabled") this.laserEnabledQueries.add(requestId);
@@ -355,10 +363,25 @@ export class LiveBackend implements Backend {
       void this.queryLaserEnabled().catch(() => {});
       void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
       // Pick up native Zone assignments changed directly in BEYOND without reload.
-      if (++this.zonePollTicks % 5 === 0) {
+      this.zonePollTicks++;
+      if (this.zonePollTicks % 5 === 0) {
         for (const zone of this.state.zones) {
           for (const field of ["Name", "ProjectorIndex"] as const) {
             void this.request("queryObject", { property: "Zone." + (zone.id - 1) + "." + field }).catch(() => {});
+          }
+        }
+      }
+      // Reuse this existing 1 s status loop; BEYOND Projector Object Tree
+      // supplies all 23 original scalar fields asynchronously over OSC.
+      if (this.zonePollTicks % 20 === 0) {
+        for (const projector of this.state.projectors) {
+          void this.request("queryProjector", { id: projector.id })
+            .catch((e: Error) => this.log("Projector " + projector.id + " readback: " + e.message));
+        }
+        for (const zone of this.state.zones) {
+          for (const field of ["SizeX", "SizeY", "PositionX", "PositionY", "Brightness"] as const) {
+            void this.request("queryObject", { property: "Zone." + (zone.id - 1) + "." + field })
+              .catch((e: Error) => this.log("Zone " + zone.id + " native readback: " + e.message));
           }
         }
       }
@@ -582,11 +605,13 @@ export class LiveBackend implements Backend {
         continue;
       }
       if (typeof item.value !== "number" || !Number.isFinite(item.value)) continue;
-      const projectorId = this.projectorQueries.get(requestId);
+      const projectorQuery = this.projectorQueries.get(requestId);
       const field = tail.split("/").at(-1);
       const v = item.value;
-      if (projectorId && tail.startsWith(requestId + "/projector/" + projectorId + "/")) {
-        const id = projectorId;
+      if (projectorQuery && tail.startsWith(requestId + "/projector/" + projectorQuery.id + "/")) {
+        const id = projectorQuery.id;
+        if (field) projectorQuery.seen.add(field);
+        if (projectorQuery.seen.size >= 23) this.projectorQueries.delete(requestId);
         state = { ...state, projectors: state.projectors.map((p) => {
           if (p.id !== id) return p;
           switch (field) {
@@ -604,6 +629,15 @@ export class LiveBackend implements Backend {
             case "MaxGreen": return { ...p, colorLevels: { ...p.colorLevels, g: v / 100 } };
             case "MaxBlue": return { ...p, colorLevels: { ...p.colorLevels, b: v / 100 } };
             case "ColorShift": return { ...p, colorShiftScalar: v };
+            case "PreRotation": return { ...p, nativeReadback: { ...p.nativeReadback, preRotation: v } };
+            case "PostRotation": return { ...p, nativeReadback: { ...p.nativeReadback, postRotation: v } };
+            case "IdleCenterOffsetX": return { ...p, nativeReadback: { ...p.nativeReadback, idleCenterOffsetX: v } };
+            case "IdleCenterOffsetY": return { ...p, nativeReadback: { ...p.nativeReadback, idleCenterOffsetY: v } };
+            case "MaxSampleRate": return { ...p, nativeReadback: { ...p.nativeReadback, maxSampleRate: v } };
+            case "MinimumPoints": return { ...p, nativeReadback: { ...p.nativeReadback, minimumPoints: v } };
+            case "MinRed": return { ...p, nativeReadback: { ...p.nativeReadback, minRed: v / 100 } };
+            case "MinGreen": return { ...p, nativeReadback: { ...p.nativeReadback, minGreen: v / 100 } };
+            case "MinBlue": return { ...p, nativeReadback: { ...p.nativeReadback, minBlue: v / 100 } };
             default: return p;
           }
         }) };
@@ -624,6 +658,13 @@ export class LiveBackend implements Backend {
           state = { ...state, zones: state.zones.map((z) =>
             z.id === zone.id ? { ...z, projectorIds: ids,
               routing: ids.length ? "Projector " + projector : "" } : z) };
+        } else {
+          const field = ({
+            SizeX: "sizeX", SizeY: "sizeY", PositionX: "positionX",
+            PositionY: "positionY", Brightness: "brightness",
+          } as const)[zone.field as "SizeX" | "SizeY" | "PositionX" | "PositionY" | "Brightness"];
+          state = { ...state, zones: state.zones.map((z) =>
+            z.id === zone.id ? { ...z, nativeReadback: { ...z.nativeReadback, [field]: v } } : z) };
         }
       } else if (this.cueQueries.has(requestId)) {
         const query = this.cueQueries.get(requestId)!;
@@ -893,7 +934,8 @@ export class LiveBackend implements Backend {
           throw new Error("That projector field is not a native BEYOND setter");
         }
         await this.request("projectorPatch", { id: cmd.id, patch: cmd.patch });
-        this.apply(cmd);
+        // OSC ACK only acknowledges dispatch; an offline projector can ignore
+        // the command. Never fake success in the Studio Projector values.
         await this.request("queryProjector", { id: cmd.id });
         return;
       }

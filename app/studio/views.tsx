@@ -818,6 +818,12 @@ export function ZonePage({ s, send, be }: P) {
           {!users.length && <span className="tag">No laser uses this zone</span>}
           {projs.some((p) => !p.online) && <span className="tag warn-tag">Some output projectors are offline</span>}
         </div>
+        {z.nativeReadback && <div className="panel">
+          <div className="tool-title">BEYOND Zone Object Tree · readback</div>
+          <div className="muted">Size X / Y: {z.nativeReadback.sizeX ?? "—"} / {z.nativeReadback.sizeY ?? "—"}</div>
+          <div className="muted">Position X / Y: {z.nativeReadback.positionX ?? "—"} / {z.nativeReadback.positionY ?? "—"}</div>
+          <div className="muted">Brightness: {z.nativeReadback.brightness ?? "—"}</div>
+        </div>}
         {tab === "geometry" ? (
           <div className="zone-geo">
             <svg viewBox="-1.6 -1.3 3.2 2.6" className="zone-preview">
@@ -938,7 +944,12 @@ export function ProjectorPage({ s, send, be }: P) {
         ))}
       </div>
       <div className="zone-main scroll">
-        <div className="stage-tools"><div className="tool-title">{p.name} · {p.serial} · {p.online ? "Online" : "OFFLINE"}</div><CapBadge cap={cap(be, "projector")} /></div>
+        <div className="stage-tools">
+          <div className="tool-title">{p.name} · {p.serial} · {p.online ? "Online" : "OFFLINE"}</div>
+          {be.name === "Windows / BEYOND native"
+            ? <span className="muted">{p.nativeReadback ? "Native feedback connected" : "Native feedback pending"}{p.online ? "" : " · hardware offline"}</span>
+            : <CapBadge cap={cap(be, "projector")} />}
+        </div>
         <div className="seg">
           <Btn on={p.enabled} onClick={() => set({ enabled: !p.enabled })}>{p.enabled ? "Enabled" : "Disabled"}</Btn>
           <Btn on={p.swapXY} onClick={() => set({ swapXY: !p.swapXY })}>Swap XY</Btn>
@@ -952,11 +963,22 @@ export function ProjectorPage({ s, send, be }: P) {
           <Encoder label="Position Y" value={p.posY} min={-1} max={1} reset={0} onChange={(v) => set({ posY: v })} />
           <Encoder label="Scan rate" value={p.scanRate} min={5000} max={60000} fmt={(v) => `${Math.round(v / 1000)}k`} onChange={(v) => set({ scanRate: Math.round(v) })} />
         </div>
-        <div className="tool-title">Color levels / shift <CapBadge cap={cap(be, "colorCalibration")} /></div>
+        <div className="tool-title">Color levels / shift
+          {be.name === "Windows / BEYOND native"
+            ? <span className="muted"> · Native RGB feedback{p.online ? "" : " · hardware offline"}</span>
+            : <CapBadge cap={cap(be, "colorCalibration")} />}
+        </div>
         <div className="sfaders">
           {(["r", "g", "b"] as const).map((c) => <Fader key={c} label={`${c.toUpperCase()} level`} color={{ r: "#e33", g: "#3c3", b: "#36f" }[c]} value={p.colorLevels[c]} onChange={(v) => set({ colorLevels: { ...p.colorLevels, [c]: v } })} />)}
           <Fader label="Color shift" min={-10} max={10} fmt={(v) => v.toFixed(1)} value={p.colorShiftScalar} onChange={(v) => set({ colorShiftScalar: v })} />
         </div>
+        {p.nativeReadback && <div className="panel">
+          <div className="tool-title">BEYOND native calibration · readback</div>
+          <div className="muted">Pre / Post rotation: {p.nativeReadback.preRotation ?? "—"}° / {p.nativeReadback.postRotation ?? "—"}°</div>
+          <div className="muted">Idle center X / Y: {p.nativeReadback.idleCenterOffsetX ?? "—"} / {p.nativeReadback.idleCenterOffsetY ?? "—"}</div>
+          <div className="muted">Maximum PPS: {p.nativeReadback.maxSampleRate ?? "—"} · Minimum points: {p.nativeReadback.minimumPoints ?? "—"}</div>
+          <div className="muted">Minimum RGB: {(["minRed", "minGreen", "minBlue"] as const).map((key) => p.nativeReadback?.[key] === undefined ? "—" : Math.round(p.nativeReadback[key]! * 100) + "%").join(" / ")}</div>
+        </div>}
         <div className="tool-title">Output routing</div>
         <div className="routing">{s.zones.filter((z) => z.projectorIds.includes(pid)).map((z) => <span key={z.id} className="tag">Zone {z.id} → {p.name}</span>)}</div>
       </div>

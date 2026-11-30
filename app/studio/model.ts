@@ -96,6 +96,11 @@ export type Zone = {
   alsoToZoneNames?: string[]; // native BEYOND "Also to..." Zone->Zone distribution
   enabled: boolean;
   routing: string;
+  // Raw native BEYOND Zone Object Tree scalars, separate from Zone Setup geometry.
+  nativeReadback?: {
+    sizeX?: number; sizeY?: number;
+    positionX?: number; positionY?: number; brightness?: number;
+  };
   geometry: ZoneGeometry;
   mesh: { cols: number; rows: number; points: Vec2[] };
   // Live Control of the zone: the Program page's position/size/rotation write here,
@@ -116,6 +121,13 @@ export type Projector = {
   scanRate: number;
   colorLevels: { r: number; g: number; b: number };
   colorShiftScalar: number;
+  // Native BEYOND Object Tree values; not additional writable sliders.
+  nativeReadback?: {
+    preRotation?: number; postRotation?: number;
+    idleCenterOffsetX?: number; idleCenterOffsetY?: number;
+    maxSampleRate?: number; minimumPoints?: number;
+    minRed?: number; minGreen?: number; minBlue?: number;
+  };
 };
 
 export type Safety = {
