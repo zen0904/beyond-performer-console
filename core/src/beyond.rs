@@ -1,0 +1,579 @@
+use std::{collections::BTreeMap, io};
+
+use crate::{
+    osc::{OscArg, OscClient, OscMessage},
+    pangoscript::TalkClient,
+    Backend, Capability, Command, CueAction, CueMode, Feature, Feedback, SendError, TimelineAction,
+};
+
+#[derive(Clone, Debug)]
+pub struct BeyondConfig {
+    pub host: String,
+    pub osc_port: u16,
+    pub local_osc_port: u16,
+    pub talk_tcp_port: u16,
+    /// UI laser id -> BEYOND OSC zone index. If absent, id 1 maps to zone index 0.
+    pub zone_map: BTreeMap<u32, u32>,
+}
+
+impl Default for BeyondConfig {
+    fn default() -> Self {
+        Self {
+            host: "127.0.0.1".into(),
+            // Pangolin's documented defaults: BEYOND OSC Server input 8000,
+            // BEYOND OSC Client output 9000. Configure BEYOND's output destination
+            // IP to the machine running this backend.
+            osc_port: 8000,
+            local_osc_port: 9000,
+            talk_tcp_port: 16063,
+            zone_map: BTreeMap::new(),
+        }
+    }
+}
+
+pub struct BeyondBackend {
+    config: BeyondConfig,
+    osc: OscClient,
+    talk: Option<TalkClient>,
+    selection: Vec<u32>,
+}
+
+impl BeyondBackend {
+    pub fn connect(config: BeyondConfig) -> io::Result<Self> {
+        let osc = OscClient::connect(&config.host, config.osc_port, config.local_osc_port)?;
+        Ok(Self {
+            config,
+            osc,
+            talk: None,
+            selection: Vec::new(),
+        })
+    }
+
+    pub fn enable_talk(&mut self) -> io::Result<()> {
+        self.talk = Some(TalkClient::connect(
+            &self.config.host,
+            self.config.talk_tcp_port,
+        )?);
+        Ok(())
+    }
+
+    pub fn talk_enabled(&self) -> bool {
+        self.talk.is_some()
+    }
+
+    pub fn osc_local_addr(&self) -> io::Result<std::net::SocketAddr> {
+        self.osc.local_addr()
+    }
+
+    /// Direct BEYOND object gateway. Example property "Master.Brightness" becomes
+    /// OSC address "/b/master/brightness" and receives native /b/ feedback.
+    pub fn set_object_f32(&self, property: &str, value: f32) -> Result<(), SendError> {
+        self.send_osc(object_to_b_address(property)?, vec![OscArg::Float(value)])
+    }
+
+    /// Ask BEYOND to watch one PangoScript-accessible property and emit OSC feedback.
+    /// BEYOND's OSC Client output must point at this backend's local OSC address.
+    pub fn register_feedback(
+        &mut self,
+        osc_address: &str,
+        object_property: &str,
+    ) -> Result<(), SendError> {
+        if !osc_address.starts_with('/') {
+            return Err(SendError::Transport(
+                "OSC feedback address must start with '/'".into(),
+            ));
+        }
+        self.talk_command(&format!(
+            "RegisterOscFeedback {},{}",
+            pango_string(osc_address),
+            pango_string(object_property)
+        ))
+    }
+
+    pub fn reset_feedback(&mut self) -> Result<(), SendError> {
+        self.talk_command("ResetOscFeedback")
+    }
+
+    pub fn poll_osc_feedback(&self) -> Result<Vec<Feedback>, SendError> {
+        let packets = self.osc.poll().map_err(io_err)?;
+        let mut out = Vec::new();
+        for msg in packets {
+            // Port 9000 is dedicated to BEYOND's OSC Client output. Keep arbitrary
+            // RegisterOscFeedback addresses instead of filtering only native /b/.
+            let value = msg.args.first().and_then(numeric_arg);
+            if let Some(value) = value {
+                out.push(Feedback {
+                    key: msg.address,
+                    value,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    fn zone_index(&self, logical_id: u32) -> u32 {
+        self.config
+            .zone_map
+            .get(&logical_id)
+            .copied()
+            .unwrap_or_else(|| logical_id.saturating_sub(1))
+    }
+
+    fn projector_index(&self, logical_id: u32) -> u32 {
+        logical_id.saturating_sub(1)
+    }
+
+    fn send_osc(&self, address: impl Into<String>, args: Vec<OscArg>) -> Result<(), SendError> {
+        self.osc
+            .send(&OscMessage::new(address, args))
+            .map_err(io_err)?;
+        Ok(())
+    }
+
+    fn talk_command(&mut self, command: &str) -> Result<(), SendError> {
+        let port = self.config.talk_tcp_port;
+        let talk = self.talk.as_mut().ok_or_else(|| {
+            SendError::Transport(format!("{command} requires BEYOND Talk TCP on port {port}"))
+        })?;
+        let replies = talk.send(command).map_err(io_err)?;
+        if replies
+            .iter()
+            .any(|s| s.to_ascii_uppercase().contains("ERROR"))
+        {
+            return Err(SendError::Transport(format!(
+                "BEYOND Talk rejected {command}: {replies:?}"
+            )));
+        }
+        Ok(())
+    }
+
+    fn send_zone_live(&self, zone: u32, attr: &str, value: f32) -> Result<(), SendError> {
+        self.send_osc(
+            format!("/beyond/zone/{zone}/livecontrol/{attr}"),
+            vec![OscArg::Float(value)],
+        )
+    }
+
+    fn reset_zone_live(&mut self, logical_id: u32) -> Result<(), SendError> {
+        let zone = self.zone_index(logical_id);
+        if let Some(talk) = self.talk.as_mut() {
+            // PangoScript zone indexes are 1-based while the OSC zone path is zero-based.
+            talk.send(&format!("ControlZone {}", zone + 1))
+                .map_err(io_err)?;
+            let replies = talk.send("ResetLiveControl").map_err(io_err)?;
+            if replies
+                .iter()
+                .any(|s| s.to_ascii_uppercase().contains("ERROR"))
+            {
+                return Err(SendError::Transport(format!(
+                    "BEYOND Talk rejected ResetLiveControl: {replies:?}"
+                )));
+            }
+            return Ok(());
+        }
+
+        // Official Live Control defaults: Size=100, Position=0, Rotation=0, Zoom=100.
+        for (attr, value) in [
+            ("posx", 0.0),
+            ("posy", 0.0),
+            ("sizex", 100.0),
+            ("sizey", 100.0),
+            ("anglez", 0.0),
+            ("zoom", 100.0),
+        ] {
+            self.send_zone_live(zone, attr, value)?;
+        }
+        Ok(())
+    }
+
+    fn set_live_attr_for_zone(&self, zone: u32, attr: &str, value: f32) -> Result<(), SendError> {
+        let (name, v) = live_attr(attr, value)?;
+        self.send_zone_live(zone, name, v)
+    }
+
+    fn set_master_attr(&self, key: &str, value: f32) -> Result<(), SendError> {
+        if key == "speed" {
+            return self.send_osc("/beyond/general/MasterSpeed", vec![OscArg::Float(value)]);
+        }
+        let (name, v) = live_attr(key, value)?;
+        self.send_osc(
+            format!("/beyond/master/livecontrol/{name}"),
+            vec![OscArg::Float(v)],
+        )
+    }
+
+    fn set_cue_live(&self, page: u32, slot: u32, key: &str, value: f32) -> Result<(), SendError> {
+        let (name, v) = live_attr(key, value)?;
+        self.send_osc(
+            format!(
+                "/beyond/cue/{}/{}/livecontrol/{name}",
+                page.saturating_sub(1),
+                slot.saturating_sub(1)
+            ),
+            vec![OscArg::Float(v)],
+        )
+    }
+
+    fn set_zone_geometry(&self, logical_zone: u32, key: &str, value: f32) -> Result<(), SendError> {
+        let zone = self.zone_index(logical_zone);
+        self.send_osc("/beyond/zonesetup/zone", vec![OscArg::Float(zone as f32)])?;
+
+        let names: &[&str] = match key {
+            "sizeX" | "xsize" => &["xsize"],
+            "sizeY" | "ysize" => &["ysize"],
+            "posX" | "xposition" => &["xposition"],
+            "posY" | "yposition" => &["yposition"],
+            "rotation" | "zrotation" => &["zrotation"],
+            "linX" | "xlinearity" => &["xlinearity"],
+            "linY" | "ylinearity" => &["ylinearity"],
+            "symX" | "xsymmetry" => &["xsymmetry"],
+            "symY" | "ysymmetry" => &["ysymmetry"],
+            "symOffset" => &["xsymmetryoffset", "ysymmetryoffset"],
+            "symOffsetX" | "xsymmetryoffset" => &["xsymmetryoffset"],
+            "symOffsetY" | "ysymmetryoffset" => &["ysymmetryoffset"],
+            "keystoneX" | "xkeystone" => &["xkeystone"],
+            "keystoneY" | "ykeystone" => &["ykeystone"],
+            "pincushion" => &["xpincussion", "ypincussion"],
+            "pincushionX" | "xpincussion" => &["xpincussion"],
+            "pincushionY" | "ypincussion" => &["ypincussion"],
+            "pinOffset" => &["xpincussionoffset", "ypincussionoffset"],
+            "pinOffsetX" | "xpincussionoffset" => &["xpincussionoffset"],
+            "pinOffsetY" | "ypincussionoffset" => &["ypincussionoffset"],
+            "bow" => &["xbow", "ybow"],
+            "bowX" | "xbow" => &["xbow"],
+            "bowY" | "ybow" => &["ybow"],
+            "bowOffset" => &["xbowoffset", "ybowoffset"],
+            "bowOffsetX" | "xbowoffset" => &["xbowoffset"],
+            "bowOffsetY" | "ybowoffset" => &["ybowoffset"],
+            "shear" => &["xshear", "yshear"],
+            "shearX" | "xshear" => &["xshear"],
+            "shearY" | "yshear" => &["yshear"],
+            _ => {
+                return Err(SendError::Transport(format!(
+                    "unsupported BEYOND zone geometry key: {key}"
+                )))
+            }
+        };
+
+        for name in names {
+            self.send_osc(
+                format!("/beyond/zonesetup/{name}"),
+                vec![OscArg::Float(value)],
+            )?;
+        }
+        Ok(())
+    }
+
+    fn set_projector(&self, logical_id: u32, key: &str, value: f32) -> Result<(), SendError> {
+        let id = self.projector_index(logical_id);
+        let (name, v) = match key {
+            "sizeX" | "sizex" => ("sizex", normalized_percent(value)),
+            "sizeY" | "sizey" => ("sizey", normalized_percent(value)),
+            "posX" | "posx" => ("posx", value.clamp(-1.0, 1.0) * 100.0),
+            "posY" | "posy" => ("posy", value.clamp(-1.0, 1.0) * 100.0),
+            "swapXY" | "swapxy" => ("swapxy", boolish(value)),
+            "invX" | "invx" => ("invx", boolish(value)),
+            "invY" | "invy" => ("invy", boolish(value)),
+            _ => {
+                return Err(SendError::Transport(format!(
+                    "unsupported public projector key: {key}"
+                )))
+            }
+        };
+        self.send_osc(
+            format!("/beyond/projector/{id}/{name}"),
+            vec![OscArg::Float(v)],
+        )
+    }
+}
+
+impl Backend for BeyondBackend {
+    fn name(&self) -> &str {
+        "BEYOND 5.6 OSC+Talk"
+    }
+
+    fn capability(&self, feature: Feature) -> Capability {
+        use Capability::*;
+        use Feature::*;
+        match feature {
+            ZoneGeometry => Supported,
+            Selection | Position | Color | Cues | ZoneMesh | Projector | Safety | LiveMaster
+            | LiveCue | LiveZone | QuickFx | Timeline | Workspace => WriteOnly,
+            Presets | ShapeEditor | FxEditor | ColorCalibration | Bam | Timecode => Unsupported,
+        }
+    }
+
+    fn execute(&mut self, cmd: &Command) -> Result<Vec<Feedback>, SendError> {
+        match cmd {
+            Command::SelectLasers(ids) => {
+                self.send_osc("/beyond/general/UnselectAllZones", vec![])?;
+                for id in ids {
+                    let zone = self.zone_index(*id);
+                    self.send_osc(
+                        format!("/beyond/zone/{zone}/select"),
+                        vec![OscArg::Float(1.0)],
+                    )?;
+                }
+                self.selection = ids.clone();
+            }
+            Command::SetPosition { ids, x, y } => {
+                for id in ids {
+                    let zone = self.zone_index(*id);
+                    self.send_zone_live(zone, "posx", x.clamp(-1.0, 1.0) * 32767.0)?;
+                    self.send_zone_live(zone, "posy", y.clamp(-1.0, 1.0) * 32767.0)?;
+                }
+            }
+            Command::SetAttr { ids, attr, value } => {
+                for id in ids {
+                    self.set_live_attr_for_zone(self.zone_index(*id), attr, *value)?;
+                }
+            }
+            Command::PlayCue { page, slot, action } => match action {
+                CueAction::Toggle => self.talk_command(&format!("ToggleCue {page},{slot}"))?,
+                CueAction::FlashOn => self.send_osc(
+                    "/beyond/general/CueDown",
+                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
+                )?,
+                CueAction::FlashOff => self.send_osc(
+                    "/beyond/general/CueUp",
+                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
+                )?,
+                CueAction::Restart => self.send_osc(
+                    "/beyond/general/RestartCue",
+                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
+                )?,
+            },
+            Command::StopCue { page, slot } => {
+                self.send_osc(
+                    "/beyond/general/StopCueNow",
+                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
+                )?;
+            }
+            Command::StopAll => self.send_osc("/beyond/general/StopAllNow", vec![])?,
+            Command::SetCueMode(mode) => self.send_osc(
+                match mode {
+                    CueMode::One => "/beyond/general/OneCue",
+                    CueMode::Multi => "/beyond/general/MultiCue",
+                },
+                vec![],
+            )?,
+            Command::SetPage(page) => {
+                self.send_osc("/beyond/general/SetPage", vec![OscArg::Int(*page as i32)])?
+            }
+            Command::SetBpm(bpm) => {
+                self.send_osc("/beyond/general/SetBpm", vec![OscArg::Float(*bpm)])?
+            }
+            Command::SetCueLiveControl {
+                page,
+                slot,
+                key,
+                value,
+            } => self.set_cue_live(*page, *slot, key, *value)?,
+            Command::SetZoneGeometry { zone, key, value } => {
+                self.set_zone_geometry(*zone, key, *value)?;
+            }
+            Command::SetZoneMeshPoint {
+                zone,
+                col,
+                row,
+                x,
+                y,
+            } => {
+                let zone = self.zone_index(*zone) + 1;
+                let x = x.clamp(-1.0, 1.0) * 32767.0;
+                let y = y.clamp(-1.0, 1.0) * 32767.0;
+                self.talk_command(&format!(
+                    "SetZoneMeshPointPos {zone},{},{},{x},{y}",
+                    col + 1,
+                    row + 1
+                ))?;
+            }
+            Command::SetZoneMute { zone, muted } => self.send_osc(
+                format!("/beyond/zone/{}/mute", self.zone_index(*zone)),
+                vec![OscArg::Float(if *muted { 1.0 } else { 0.0 })],
+            )?,
+            Command::ResetZoneLive { ids } => {
+                for id in ids {
+                    self.reset_zone_live(*id)?;
+                }
+            }
+            Command::SetLiveControl { key, value } => self.set_master_attr(key, *value)?,
+            Command::SetProjector { id, key, value } => self.set_projector(*id, key, *value)?,
+            Command::QuickFx { layer, slot, on } => {
+                self.talk_command("ControlSelZones")?;
+                if *on {
+                    self.talk_command(&format!("SetFX {layer},{slot}"))?;
+                } else {
+                    self.talk_command(&format!("StopFxCell {layer},{slot}"))?;
+                }
+            }
+            Command::Timeline(action) => match action {
+                TimelineAction::Play => self.talk_command("TimelinePlay")?,
+                TimelineAction::Stop => self.talk_command("TimelineStop")?,
+                TimelineAction::SetPosition(seconds) => {
+                    self.talk_command(&format!("TimelineSetPos {seconds}"))?
+                }
+                TimelineAction::EnableTimecode(on) => {
+                    self.talk_command(&format!("TimelineEnableTC {}", if *on { 1 } else { 0 }))?
+                }
+                TimelineAction::QuickSave => self.talk_command("TimelineQuickSave")?,
+            },
+            Command::SetBlackout(on) => {
+                if *on {
+                    self.send_osc("/beyond/general/BlackOut", vec![])?;
+                } else {
+                    return Err(SendError::Transport(
+                        "BEYOND BlackOut is a one-shot reset; it has no documented off command"
+                            .into(),
+                    ));
+                }
+            }
+            Command::SetOutputEnabled(on) => self.send_osc(
+                if *on {
+                    "/beyond/general/EnableLaserOutput"
+                } else {
+                    "/beyond/general/DisableLaserOutput"
+                },
+                vec![],
+            )?,
+            Command::SetPause(on) => self.send_osc(
+                "/beyond/general/MasterPause",
+                vec![OscArg::Int(if *on { 1 } else { 0 })],
+            )?,
+            Command::OpenWorkspace { path } => self.send_osc(
+                "/beyond/general/LoadWorkspace",
+                vec![OscArg::Str(path.clone())],
+            )?,
+            Command::SaveWorkspace { .. } => {
+                return Err(SendError::Unsupported(Feature::Workspace))
+            }
+        }
+        Ok(Vec::new())
+    }
+}
+
+fn io_err(e: io::Error) -> SendError {
+    SendError::Transport(e.to_string())
+}
+
+fn object_to_b_address(property: &str) -> Result<String, SendError> {
+    let property = property.trim();
+    if property.is_empty()
+        || property
+            .chars()
+            .any(|c| matches!(c, '*' | '?' | '{' | '}' | '[' | ']'))
+    {
+        return Err(SendError::Transport(
+            "invalid BEYOND object property for /b/ gateway".into(),
+        ));
+    }
+    Ok(format!(
+        "/b/{}",
+        property
+            .split('.')
+            .map(|part| part.to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join("/")
+    ))
+}
+
+fn pango_string(value: &str) -> String {
+    let escaped = value.replace('\\', r"\\").replace('"', r#"\""#);
+    format!("\"{escaped}\"")
+}
+
+fn numeric_arg(arg: &OscArg) -> Option<f32> {
+    match arg {
+        OscArg::Float(v) => Some(*v),
+        OscArg::Int(v) => Some(*v as f32),
+        OscArg::True => Some(1.0),
+        OscArg::False => Some(0.0),
+        OscArg::Str(_) => None,
+    }
+}
+
+fn boolish(v: f32) -> f32 {
+    if v > 0.5 {
+        1.0
+    } else {
+        0.0
+    }
+}
+
+fn normalized_percent(v: f32) -> f32 {
+    if (-1.0..=1.0).contains(&v) {
+        v * 100.0
+    } else {
+        v.clamp(-100.0, 100.0)
+    }
+}
+
+fn live_attr(attr: &str, value: f32) -> Result<(&'static str, f32), SendError> {
+    let mapped = match attr {
+        "x" | "posX" | "posx" => ("posx", value.clamp(-1.0, 1.0) * 32767.0),
+        "y" | "posY" | "posy" => ("posy", value.clamp(-1.0, 1.0) * 32767.0),
+        "size" => ("size", normalized_percent(value)),
+        "sizeX" | "sizex" => ("sizex", normalized_percent(value)),
+        "sizeY" | "sizey" => ("sizey", normalized_percent(value)),
+        "rotation" | "angleZ" | "anglez" => ("anglez", value.clamp(-2880.0, 2880.0)),
+        "zoom" => ("zoom", value.clamp(0.0, 1.0) * 100.0),
+        "r" | "red" => ("red", value.clamp(0.0, 1.0) * 255.0),
+        "g" | "green" => ("green", value.clamp(0.0, 1.0) * 255.0),
+        "b" | "blue" => ("blue", value.clamp(0.0, 1.0) * 255.0),
+        "a" | "alpha" => ("alpha", value.clamp(0.0, 1.0) * 255.0),
+        "brightness" => ("brightness", value.clamp(0.0, 1.0) * 100.0),
+        "hue" | "colorSlider" | "colorslider" => ("colorslider", value.clamp(0.0, 1.0) * 255.0),
+        "animation" | "animationSpeed" | "anispeed" => ("anispeed", value.clamp(0.0, 1.0) * 400.0),
+        "visiblePoints" | "visiblepoints" => ("visiblepoints", value.clamp(0.0, 1.0) * 100.0),
+        "scanRate" | "scanrate" => ("scanrate", value.clamp(10.0, 200.0)),
+        "fx1" => ("fx1", value),
+        "fx2" => ("fx2", value),
+        "fx3" => ("fx3", value),
+        "fx4" => ("fx4", value),
+        "fx1action" => ("fx1action", value.clamp(0.0, 100.0)),
+        "fx2action" => ("fx2action", value.clamp(0.0, 100.0)),
+        "fx3action" => ("fx3action", value.clamp(0.0, 100.0)),
+        "fx4action" => ("fx4action", value.clamp(0.0, 100.0)),
+        _ => {
+            return Err(SendError::Transport(format!(
+                "unsupported BEYOND Live Control attribute: {attr}"
+            )))
+        }
+    };
+    Ok(mapped)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::osc::decode_message;
+    use std::net::UdpSocket;
+    use std::time::Duration;
+
+    #[test]
+    fn normalized_values_map_to_beyond_units() {
+        assert_eq!(live_attr("brightness", 0.8).unwrap(), ("brightness", 80.0));
+        assert_eq!(live_attr("red", 1.0).unwrap(), ("red", 255.0));
+        let (_, size_x) = live_attr("sizeX", 0.6).unwrap();
+        assert!((size_x - 60.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn backend_sends_master_pause() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend.send(&Command::SetPause(true)).unwrap();
+
+        let mut buf = [0u8; 256];
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        let msg = decode_message(&buf[..n]).unwrap();
+        assert_eq!(msg.address, "/beyond/general/MasterPause");
+        assert_eq!(msg.args, vec![OscArg::Int(1)]);
+    }
+}

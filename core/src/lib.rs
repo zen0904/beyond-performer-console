@@ -1,134 +1,348 @@
-//! BEYOND Studio core: the command + capability contract shared by every backend.
-//! The web UI sends the same commands (see app/studio/backend.ts); a backend
-//! (OSC, PangoScript, SDK, mock) executes them and reports authoritative state.
+//! BEYOND Studio core: backend-neutral commands plus concrete BEYOND 5.6 transports.
 
+pub mod beyond;
+pub mod osc;
+pub mod pangoscript;
+
+pub use beyond::{BeyondBackend, BeyondConfig};
+
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Capability { Supported, ReadOnly, WriteOnly, Unsupported }
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Feature {
-    Selection, Position, Color, Presets, Cues, ShapeEditor, FxEditor, ZoneGeometry, ZoneMesh,
-    Projector, ColorCalibration, Safety, Bam, LiveMaster, LiveCue, LiveZone, QuickFx,
-    Timeline, Timecode, Workspace,
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Capability {
+    Supported,
+    ReadOnly,
+    WriteOnly,
+    Unsupported,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum CueAction { Toggle, FlashOn, FlashOff, Restart }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Feature {
+    Selection,
+    Position,
+    Color,
+    Presets,
+    Cues,
+    ShapeEditor,
+    FxEditor,
+    ZoneGeometry,
+    ZoneMesh,
+    Projector,
+    ColorCalibration,
+    Safety,
+    Bam,
+    LiveMaster,
+    LiveCue,
+    LiveZone,
+    QuickFx,
+    Timeline,
+    Timecode,
+    Workspace,
+}
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CueAction {
+    Toggle,
+    FlashOn,
+    FlashOff,
+    Restart,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CueMode {
+    One,
+    Multi,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum TimelineAction {
+    Play,
+    Stop,
+    SetPosition(f32),
+    EnableTimecode(bool),
+    QuickSave,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", content = "args", rename_all = "camelCase")]
 pub enum Command {
     SelectLasers(Vec<u32>),
-    SetPosition { ids: Vec<u32>, x: f32, y: f32 },
-    SetAttr { ids: Vec<u32>, attr: String, value: f32 },
-    PlayCue { page: u32, slot: u32, action: CueAction },
-    StopCue { page: u32, slot: u32 },
+    SetPosition {
+        ids: Vec<u32>,
+        x: f32,
+        y: f32,
+    },
+    SetAttr {
+        ids: Vec<u32>,
+        attr: String,
+        value: f32,
+    },
+    PlayCue {
+        page: u32,
+        slot: u32,
+        action: CueAction,
+    },
+    StopCue {
+        page: u32,
+        slot: u32,
+    },
     StopAll,
-    SetZoneGeometry { zone: u32, key: String, value: f32 },
-    /// Clear live position/size/rotation offsets on these lasers' zones.
-    ResetZoneLive { ids: Vec<u32> },
-    SetLiveControl { key: String, value: f32 },
-    SetProjector { id: u32, key: String, value: f32 },
+    SetCueMode(CueMode),
+    SetPage(u32),
+    SetBpm(f32),
+    SetCueLiveControl {
+        page: u32,
+        slot: u32,
+        key: String,
+        value: f32,
+    },
+    SetZoneGeometry {
+        zone: u32,
+        key: String,
+        value: f32,
+    },
+    SetZoneMeshPoint {
+        zone: u32,
+        col: u32,
+        row: u32,
+        x: f32,
+        y: f32,
+    },
+    SetZoneMute {
+        zone: u32,
+        muted: bool,
+    },
+    ResetZoneLive {
+        ids: Vec<u32>,
+    },
+    SetLiveControl {
+        key: String,
+        value: f32,
+    },
+    SetProjector {
+        id: u32,
+        key: String,
+        value: f32,
+    },
+    QuickFx {
+        layer: u32,
+        slot: u32,
+        on: bool,
+    },
+    Timeline(TimelineAction),
     SetBlackout(bool),
     SetOutputEnabled(bool),
     SetPause(bool),
-    SaveWorkspace { as_name: Option<String> },
+    OpenWorkspace {
+        path: String,
+    },
+    SaveWorkspace {
+        as_name: Option<String>,
+    },
 }
 
 impl Command {
     pub fn feature(&self) -> Feature {
         match self {
             Command::SelectLasers(_) => Feature::Selection,
-            // Program-page position/size/rotation drive the zone's Live Control,
-            // not zone geometry (calibration) and not the projector.
-            Command::SetPosition { .. } | Command::SetAttr { .. } | Command::ResetZoneLive { .. } => Feature::LiveZone,
-            Command::PlayCue { .. } | Command::StopCue { .. } | Command::StopAll => Feature::Cues,
+            Command::SetPosition { .. }
+            | Command::SetAttr { .. }
+            | Command::ResetZoneLive { .. }
+            | Command::SetZoneMute { .. } => Feature::LiveZone,
+            Command::PlayCue { .. }
+            | Command::StopCue { .. }
+            | Command::StopAll
+            | Command::SetCueMode(_)
+            | Command::SetPage(_) => Feature::Cues,
+            Command::SetBpm(_) | Command::SetLiveControl { .. } | Command::SetPause(_) => {
+                Feature::LiveMaster
+            }
+            Command::SetCueLiveControl { .. } => Feature::LiveCue,
             Command::SetZoneGeometry { .. } => Feature::ZoneGeometry,
-            Command::SetLiveControl { .. } | Command::SetPause(_) => Feature::LiveMaster,
+            Command::SetZoneMeshPoint { .. } => Feature::ZoneMesh,
             Command::SetProjector { .. } => Feature::Projector,
+            Command::QuickFx { .. } => Feature::QuickFx,
+            Command::Timeline(_) => Feature::Timeline,
             Command::SetBlackout(_) | Command::SetOutputEnabled(_) => Feature::Safety,
-            Command::SaveWorkspace { .. } => Feature::Workspace,
+            Command::OpenWorkspace { .. } | Command::SaveWorkspace { .. } => Feature::Workspace,
         }
     }
 }
 
 #[derive(Debug, PartialEq)]
-pub enum SendError { Unsupported(Feature), ReadOnly(Feature), Transport(String) }
+pub enum SendError {
+    Unsupported(Feature),
+    ReadOnly(Feature),
+    Transport(String),
+}
 
-/// Engine feedback: a value BEYOND reports back. The UI always displays these, never its own cache.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Feedback { pub key: String, pub value: f32 }
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Feedback {
+    pub key: String,
+    pub value: f32,
+}
 
 pub trait Backend {
     fn name(&self) -> &str;
-    fn capability(&self, f: Feature) -> Capability;
+    fn capability(&self, feature: Feature) -> Capability;
     fn execute(&mut self, cmd: &Command) -> Result<Vec<Feedback>, SendError>;
 
-    /// Capability gate every backend gets for free.
     fn send(&mut self, cmd: &Command) -> Result<Vec<Feedback>, SendError> {
-        let f = cmd.feature();
-        match self.capability(f) {
-            Capability::Unsupported => Err(SendError::Unsupported(f)),
-            Capability::ReadOnly => Err(SendError::ReadOnly(f)),
-            _ => self.execute(cmd),
+        let feature = cmd.feature();
+        match self.capability(feature) {
+            Capability::Unsupported => Err(SendError::Unsupported(feature)),
+            Capability::ReadOnly => Err(SendError::ReadOnly(feature)),
+            Capability::Supported | Capability::WriteOnly => self.execute(cmd),
         }
     }
 }
 
-/// In-memory engine used for UI development and tests.
 #[derive(Default)]
-pub struct MockBackend { pub values: BTreeMap<String, f32>, pub selection: Vec<u32> }
+pub struct MockBackend {
+    pub values: BTreeMap<String, f32>,
+    pub selection: Vec<u32>,
+}
 
 impl Backend for MockBackend {
-    fn name(&self) -> &str { "Mock" }
-    fn capability(&self, _f: Feature) -> Capability { Capability::Supported }
+    fn name(&self) -> &str {
+        "Mock"
+    }
+
+    fn capability(&self, _feature: Feature) -> Capability {
+        Capability::Supported
+    }
+
     fn execute(&mut self, cmd: &Command) -> Result<Vec<Feedback>, SendError> {
         let mut out = Vec::new();
-        let mut set = |k: String, v: f32, out: &mut Vec<Feedback>| { self.values.insert(k.clone(), v); out.push(Feedback { key: k, value: v }); };
+        let mut set = |key: String, value: f32, out: &mut Vec<Feedback>| {
+            self.values.insert(key.clone(), value);
+            out.push(Feedback { key, value });
+        };
+
         match cmd {
-            Command::SelectLasers(ids) => { self.selection = ids.clone(); }
-            Command::SetPosition { ids, x, y } => for id in ids {
-                set(format!("zone-live/{id}/x"), x.clamp(-1.0, 1.0), &mut out);
-                set(format!("zone-live/{id}/y"), y.clamp(-1.0, 1.0), &mut out);
-            },
-            Command::SetAttr { ids, attr, value } => for id in ids { set(format!("zone-live/{id}/{attr}"), *value, &mut out); },
+            Command::SelectLasers(ids) => self.selection = ids.clone(),
+            Command::SetPosition { ids, x, y } => {
+                for id in ids {
+                    set(format!("zone-live/{id}/x"), x.clamp(-1.0, 1.0), &mut out);
+                    set(format!("zone-live/{id}/y"), y.clamp(-1.0, 1.0), &mut out);
+                }
+            }
+            Command::SetAttr { ids, attr, value } => {
+                for id in ids {
+                    set(format!("zone-live/{id}/{attr}"), *value, &mut out);
+                }
+            }
             Command::PlayCue { page, slot, action } => {
                 let on = !matches!(action, CueAction::FlashOff);
-                set(format!("cue/{page}/{slot}"), if on { 1.0 } else { 0.0 }, &mut out);
+                set(
+                    format!("cue/{page}/{slot}"),
+                    if on { 1.0 } else { 0.0 },
+                    &mut out,
+                );
             }
-            Command::StopCue { page, slot } => set(format!("cue/{page}/{slot}"), 0.0, &mut out),
-            Command::StopAll => set("cue/all".into(), 0.0, &mut out),
-            Command::ResetZoneLive { ids } => for id in ids {
-                for k in ["x", "y", "rotation"] { set(format!("zone-live/{id}/{k}"), 0.0, &mut out); }
+            Command::StopCue { page, slot } => {
+                set(format!("cue/{page}/{slot}"), 0.0, &mut out);
+            }
+            Command::StopAll => {
+                set("cue/all".into(), 0.0, &mut out);
+            }
+            Command::SetCueMode(mode) => {
+                set(
+                    "cue/mode".into(),
+                    if matches!(mode, CueMode::Multi) {
+                        1.0
+                    } else {
+                        0.0
+                    },
+                    &mut out,
+                );
+            }
+            Command::SetPage(page) => {
+                set("cue/page".into(), *page as f32, &mut out);
+            }
+            Command::SetBpm(bpm) => {
+                set("master/bpm".into(), *bpm, &mut out);
+            }
+            Command::SetCueLiveControl {
+                page,
+                slot,
+                key,
+                value,
+            } => {
+                set(format!("cue-live/{page}/{slot}/{key}"), *value, &mut out);
+            }
+            Command::ResetZoneLive { ids } => {
+                for id in ids {
+                    for key in ["x", "y", "rotation"] {
+                        set(format!("zone-live/{id}/{key}"), 0.0, &mut out);
+                    }
+                }
+            }
+            Command::SetZoneGeometry { zone, key, value } => {
+                set(format!("zone/{zone}/{key}"), *value, &mut out);
+            }
+            Command::SetZoneMeshPoint {
+                zone,
+                col,
+                row,
+                x,
+                y,
+            } => {
+                set(format!("zone/{zone}/mesh/{col}/{row}/x"), *x, &mut out);
+                set(format!("zone/{zone}/mesh/{col}/{row}/y"), *y, &mut out);
+            }
+            Command::SetZoneMute { zone, muted } => {
+                set(
+                    format!("zone/{zone}/mute"),
+                    u8::from(*muted) as f32,
+                    &mut out,
+                );
+            }
+            Command::SetLiveControl { key, value } => {
+                set(format!("master/{key}"), *value, &mut out);
+            }
+            Command::SetProjector { id, key, value } => {
+                set(format!("projector/{id}/{key}"), *value, &mut out);
+            }
+            Command::QuickFx { layer, slot, on } => {
+                set(
+                    format!("quickfx/{layer}/{slot}"),
+                    u8::from(*on) as f32,
+                    &mut out,
+                );
+            }
+            Command::Timeline(action) => match action {
+                TimelineAction::Play => set("timeline/playing".into(), 1.0, &mut out),
+                TimelineAction::Stop => set("timeline/playing".into(), 0.0, &mut out),
+                TimelineAction::SetPosition(pos) => set("timeline/position".into(), *pos, &mut out),
+                TimelineAction::EnableTimecode(on) => {
+                    set("timeline/timecode".into(), u8::from(*on) as f32, &mut out)
+                }
+                TimelineAction::QuickSave => set("timeline/saved".into(), 1.0, &mut out),
             },
-            Command::SetZoneGeometry { zone, key, value } => set(format!("zone/{zone}/{key}"), *value, &mut out),
-            Command::SetLiveControl { key, value } => set(format!("master/{key}"), *value, &mut out),
-            Command::SetProjector { id, key, value } => set(format!("projector/{id}/{key}"), *value, &mut out),
-            Command::SetBlackout(b) => set("safety/blackout".into(), *b as u8 as f32, &mut out),
-            Command::SetOutputEnabled(b) => set("safety/output".into(), *b as u8 as f32, &mut out),
-            Command::SetPause(b) => set("master/pause".into(), *b as u8 as f32, &mut out),
-            Command::SaveWorkspace { .. } => set("workspace/dirty".into(), 0.0, &mut out),
+            Command::SetBlackout(value) => {
+                set("safety/blackout".into(), u8::from(*value) as f32, &mut out);
+            }
+            Command::SetOutputEnabled(value) => {
+                set("safety/output".into(), u8::from(*value) as f32, &mut out);
+            }
+            Command::SetPause(value) => {
+                set("master/pause".into(), u8::from(*value) as f32, &mut out);
+            }
+            Command::OpenWorkspace { .. } => {
+                set("workspace/open".into(), 1.0, &mut out);
+            }
+            Command::SaveWorkspace { .. } => {
+                set("workspace/dirty".into(), 0.0, &mut out);
+            }
         }
         Ok(out)
-    }
-}
-
-/// Placeholder for the OSC backend: capability table only until the protocol map is verified.
-pub struct BeyondOscBackend;
-impl Backend for BeyondOscBackend {
-    fn name(&self) -> &str { "BeyondOSC" }
-    fn capability(&self, f: Feature) -> Capability {
-        use Capability::*; use Feature::*;
-        match f {
-            Selection | Cues | LiveMaster | QuickFx => Supported,
-            Position | Color | ZoneGeometry | Safety | LiveCue | LiveZone | Timeline => WriteOnly,
-            Timecode => ReadOnly,
-            _ => Unsupported,
-        }
-    }
-    fn execute(&mut self, _cmd: &Command) -> Result<Vec<Feedback>, SendError> {
-        Err(SendError::Transport("OSC transport not wired yet".into()))
     }
 }
 
@@ -138,15 +352,39 @@ mod tests {
 
     #[test]
     fn mock_clamps_and_reports_authoritative_value() {
-        let mut b = MockBackend::default();
-        let fb = b.send(&Command::SetPosition { ids: vec![1], x: 3.0, y: -0.5 }).unwrap();
-        assert_eq!(fb[0], Feedback { key: "zone-live/1/x".into(), value: 1.0 });
+        let mut backend = MockBackend::default();
+        let feedback = backend
+            .send(&Command::SetPosition {
+                ids: vec![1],
+                x: 3.0,
+                y: -0.5,
+            })
+            .unwrap();
+        assert_eq!(
+            feedback[0],
+            Feedback {
+                key: "zone-live/1/x".into(),
+                value: 1.0
+            }
+        );
     }
 
     #[test]
-    fn capability_gate_blocks_unsupported() {
-        let mut b = BeyondOscBackend;
-        assert_eq!(b.send(&Command::SetProjector { id: 1, key: "scan".into(), value: 1.0 }), Err(SendError::Unsupported(Feature::Projector)));
-        assert!(matches!(b.send(&Command::StopAll), Err(SendError::Transport(_))));
+    fn feature_routes_mesh_and_timeline_separately() {
+        assert_eq!(
+            Command::SetZoneMeshPoint {
+                zone: 1,
+                col: 0,
+                row: 0,
+                x: 0.0,
+                y: 0.0,
+            }
+            .feature(),
+            Feature::ZoneMesh
+        );
+        assert_eq!(
+            Command::Timeline(TimelineAction::Play).feature(),
+            Feature::Timeline
+        );
     }
 }
