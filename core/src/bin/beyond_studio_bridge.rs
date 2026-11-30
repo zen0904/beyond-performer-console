@@ -83,6 +83,10 @@ enum ClientPacket {
         request_id: String,
         property: String,
     },
+    QueryProjector {
+        request_id: String,
+        id: u32,
+    },
     SdkStatus {
         #[serde(default)]
         request_id: Option<String>,
@@ -1467,6 +1471,16 @@ fn handle_packet(
                 }
             };
             match result {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::QueryProjector { request_id, id } => {
+            let address = query_address(&request_id);
+            match backend.lock().unwrap().query_projector(&address, id) {
                 Ok(()) => Some(ServerPacket::Ack {
                     protocol: PROTOCOL,
                     request_id: Some(request_id),

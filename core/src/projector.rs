@@ -2,6 +2,36 @@ use crate::Command;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+/// Native BEYOND 5.5 Object Tree, System -> Object Tree -> Projector -> ARRAY -> index.
+/// Verified read-only on real BEYOND 5.5 build 2030, two disconnected projectors.
+/// Units are BEYOND-native: sample rates in points/second, RGB levels 0..100,
+/// geometry positions/sizes in BEYOND units, ColorShift is ONE scalar.
+pub const READABLE_PROJECTOR_SCALARS: &[&str] = &[
+    "ColorShift",
+    "Connected",
+    "DefaultSampleRate",
+    "IdleCenterOffsetX",
+    "IdleCenterOffsetY",
+    "InvertX",
+    "InvertY",
+    "MaxBlue",
+    "MaxGreen",
+    "MaxRed",
+    "MaxSampleRate",
+    "MinBlue",
+    "MinGreen",
+    "MinRed",
+    "MinimumPoints",
+    "PositionX",
+    "PositionY",
+    "PostRotation",
+    "PreRotation",
+    "Serial",
+    "SizeX",
+    "SizeY",
+    "SwapXY",
+];
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RgbLevels {
@@ -47,7 +77,6 @@ pub struct ProjectorPatch {
 pub enum ProjectorPatchError {
     StateOnly(&'static str),
     Unsupported(&'static str),
-    MissingFb4Endpoint,
 }
 
 impl fmt::Display for ProjectorPatchError {
@@ -60,10 +89,6 @@ impl fmt::Display for ProjectorPatchError {
             Self::Unsupported(field) => write!(
                 f,
                 "projector field {field} has no verified BEYOND 5.6/FB4 setter matching Studio semantics"
-            ),
-            Self::MissingFb4Endpoint => write!(
-                f,
-                "projector colorLevels requires a real FB4 host/IP plus serial; Projector model currently has no host"
             ),
         }
     }
@@ -87,17 +112,38 @@ pub fn projector_patch_commands(
     if patch.enabled.is_some() {
         return Err(ProjectorPatchError::Unsupported("enabled"));
     }
-    if patch.scan_rate.is_some() {
-        return Err(ProjectorPatchError::Unsupported("scanRate"));
-    }
     if patch.color_shift.is_some() {
         return Err(ProjectorPatchError::Unsupported("colorShift"));
     }
-    if patch.color_levels.is_some() {
-        return Err(ProjectorPatchError::MissingFb4Endpoint);
-    }
 
     let mut out = Vec::new();
+    // DefaultSampleRate is the native projector PPS value. Its configured
+    // MaxSampleRate is a separate scanner limiter and must not be overwritten.
+    if let Some(pps) = patch.scan_rate {
+        out.push(Command::SetProjector {
+            id,
+            key: "defaultSampleRate".into(),
+            value: pps as f32,
+        });
+    }
+
+    // The Studio's normalized RGB maximum sliders match the Object Tree's
+    // MaxRed/MaxGreen/MaxBlue (0..100 BEYOND units). FB3 and FB4 both expose
+    // these through BEYOND; FB4's separate OSC master colors are not needed.
+    if let Some(levels) = patch.color_levels {
+        for (key, value) in [
+            ("maxRed", levels.r),
+            ("maxGreen", levels.g),
+            ("maxBlue", levels.b),
+        ] {
+            out.push(Command::SetProjector {
+                id,
+                key: key.into(),
+                value,
+            });
+        }
+    }
+
     for (key, value) in [
         ("sizeX", patch.size_x),
         ("sizeY", patch.size_y),
@@ -148,15 +194,18 @@ mod tests {
     }
 
     #[test]
-    fn scan_rate_is_not_silently_mapped_to_zone_scanrate() {
+    fn scan_rate_maps_to_default_sample_rate_not_zone_multiplier() {
         let patch = ProjectorPatch {
             scan_rate: Some(30_000),
             ..Default::default()
         };
-        assert_eq!(
-            projector_patch_commands(1, &patch).unwrap_err(),
-            ProjectorPatchError::Unsupported("scanRate")
-        );
+        let commands = projector_patch_commands(1, &patch).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(
+            &commands[0],
+            Command::SetProjector { id: 1, key, value }
+                if key == "defaultSampleRate" && *value == 30_000.0
+        ));
     }
 
     #[test]
@@ -176,7 +225,7 @@ mod tests {
     }
 
     #[test]
-    fn color_levels_require_explicit_fb4_endpoint() {
+    fn rgb_levels_map_to_be_yond_native_maximums() {
         let patch = ProjectorPatch {
             color_levels: Some(RgbLevels {
                 r: 1.0,
@@ -185,9 +234,18 @@ mod tests {
             }),
             ..Default::default()
         };
-        assert_eq!(
-            projector_patch_commands(1, &patch).unwrap_err(),
-            ProjectorPatchError::MissingFb4Endpoint
-        );
+        let commands = projector_patch_commands(2, &patch).unwrap();
+        assert_eq!(commands.len(), 3);
+        for (cmd, (name, value)) in
+            commands
+                .iter()
+                .zip([("maxRed", 1.0), ("maxGreen", 0.5), ("maxBlue", 0.25)])
+        {
+            assert!(matches!(
+                cmd,
+                Command::SetProjector { id: 2, key, value: v }
+                    if key == name && (*v - value).abs() < 1e-6
+            ));
+        }
     }
 }

@@ -136,6 +136,30 @@ impl BeyondBackend {
         self.query_expression(osc_address, &format!("GetCueCaptionColor({page},{slot})"))
     }
 
+    /// Read all scalar properties exposed by the native Projector Object Tree.
+    /// Feedback is emitted asynchronously with keys:
+    ///   "{address_prefix}/projector/{logical_id}/{NativePropertyName}"
+    /// The logical ID is one-based; the PangoScript Projector array index is zero-based.
+    pub fn query_projector(
+        &mut self,
+        address_prefix: &str,
+        logical_id: u32,
+    ) -> Result<(), SendError> {
+        if logical_id == 0 {
+            return Err(SendError::Transport(
+                "projector ID must be at least 1".into(),
+            ));
+        }
+        let native_index = self.projector_index(logical_id);
+        for name in crate::projector::READABLE_PROJECTOR_SCALARS {
+            self.query_object(
+                &format!("{address_prefix}/projector/{logical_id}/{name}"),
+                &format!("Projector.{native_index}.{name}"),
+            )?;
+        }
+        Ok(())
+    }
+
     /// One-shot read of a PangoScript object property. The property grammar is
     /// deliberately limited to dotted identifiers/indexes; arbitrary script text
     /// is not accepted through this API.
@@ -434,16 +458,25 @@ impl BeyondBackend {
             "swapXY" | "swapxy" => ("swapxy", boolish(value)),
             "invX" | "invx" => ("invx", boolish(value)),
             "invY" | "invy" => ("invy", boolish(value)),
+            "defaultSampleRate" => ("DefaultSampleRate", value),
+            "maxRed" => ("MaxRed", normalized_percent(value)),
+            "maxGreen" => ("MaxGreen", normalized_percent(value)),
+            "maxBlue" => ("MaxBlue", normalized_percent(value)),
             _ => {
                 return Err(SendError::Transport(format!(
                     "unsupported public projector key: {key}"
                 )))
             }
         };
-        self.send_osc(
-            format!("/beyond/projector/{id}/{name}"),
-            vec![OscArg::Float(v)],
-        )
+        let address = if matches!(
+            name,
+            "DefaultSampleRate" | "MaxRed" | "MaxGreen" | "MaxBlue"
+        ) {
+            format!("/b/Projector/{id}/{name}")
+        } else {
+            format!("/beyond/projector/{id}/{name}")
+        };
+        self.send_osc(address, vec![OscArg::Float(v)])
     }
 }
 
@@ -702,14 +735,10 @@ fn object_to_b_address(property: &str) -> Result<String, SendError> {
             "invalid BEYOND object property for /b/ gateway".into(),
         ));
     }
-    Ok(format!(
-        "/b/{}",
-        property
-            .split('.')
-            .map(|part| part.to_ascii_lowercase())
-            .collect::<Vec<_>>()
-            .join("/")
-    ))
+    // Match the exact OSC address copied from BEYOND's Object Tree.
+    // e.g. Projector.0.ColorShift -> /b/Projector/0/ColorShift.
+    // OSC addresses are case-sensitive; lowercasing broke projector properties.
+    Ok(format!("/b/{}", property.replace('.', "/")))
 }
 
 fn pango_string(value: &str) -> String {
@@ -838,6 +867,55 @@ mod tests {
     use crate::osc::decode_message;
     use std::net::UdpSocket;
     use std::time::Duration;
+
+    #[test]
+    fn native_projector_calibration_commands_encode_verified_object_tree_paths() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        for key in ["defaultSampleRate", "maxRed", "maxGreen", "maxBlue"] {
+            backend
+                .send(&Command::SetProjector {
+                    id: 2,
+                    key: key.into(),
+                    value: if key == "defaultSampleRate" {
+                        30_000.0
+                    } else {
+                        0.5
+                    },
+                })
+                .unwrap();
+        }
+        let expected = [
+            ("/b/Projector/1/DefaultSampleRate", 30_000.0),
+            ("/b/Projector/1/MaxRed", 50.0),
+            ("/b/Projector/1/MaxGreen", 50.0),
+            ("/b/Projector/1/MaxBlue", 50.0),
+        ];
+        for (path, value) in expected {
+            let mut buf = [0u8; 256];
+            let (len, _) = rx.recv_from(&mut buf).unwrap();
+            let msg = decode_message(&buf[..len]).unwrap();
+            assert_eq!(msg.address, path);
+            assert_eq!(msg.args, vec![OscArg::Float(value)]);
+        }
+    }
+
+    #[test]
+    fn native_object_path_keeps_case_from_projector_tree() {
+        assert_eq!(
+            object_to_b_address("Projector.0.DefaultSampleRate").unwrap(),
+            "/b/Projector/0/DefaultSampleRate"
+        );
+        assert_eq!(
+            object_to_b_address("Projector.1.MaxRed").unwrap(),
+            "/b/Projector/1/MaxRed"
+        );
+    }
 
     #[test]
     fn normalized_values_map_to_beyond_units() {
