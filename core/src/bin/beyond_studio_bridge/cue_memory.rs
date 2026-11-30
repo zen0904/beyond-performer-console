@@ -404,7 +404,8 @@ mod windows {
             if wait != 0 {
                 // The call context must not be freed while its code is
                 // possibly still executing in the target process.
-                std::mem::forget(handle);
+                // Closing a thread handle does not stop the thread. Keep
+                // its still-running code allocation intact.
                 return Err(format!("BEYOND native allocator did not complete (wait={wait})"));
             }
             let bytes = read(process, address + PARAM_OFFSET + 16, 8);
@@ -720,16 +721,22 @@ mod windows {
         if encoded == original {
             return Ok(());
         }
+        let new_len: u32 = encoded.len().try_into()
+            .map_err(|_| "BEYOND Frame length exceeds native FSize".to_owned())?;
         let destination = if encoded.len() > original.len() {
             native_realloc_frame(&process, frame, encoded.len())?
         } else {
             data
         };
-        write(&process, destination, &encoded)?;
+        if let Err(error) = write(&process, destination, &encoded) {
+            let _ = write(&process, destination, &original);
+            return Err(error);
+        }
         if encoded.len() != length {
-            let new_len: u32 = encoded.len().try_into()
-                .map_err(|_| "BEYOND Frame length exceeds native FSize".to_owned())?;
-            write(&process, frame + 0xd4, &new_len.to_le_bytes())?;
+            if let Err(error) = write(&process, frame + 0xd4, &new_len.to_le_bytes()) {
+                let _ = write(&process, destination, &original);
+                return Err(error);
+            }
         }
         Ok(())
     }
