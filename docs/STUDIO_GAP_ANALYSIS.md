@@ -56,3 +56,10 @@ Notes on BEYOND control surfaces below are **not yet verified against the BEYOND
 - Effect chain → BEYOND effect object mapping.
 - Mesh point count limits per BEYOND version.
 - Safety: which values may ever be written from a tablet (proposal: BAM/masks read-only unless an explicit unlock).
+
+## BEYOND Live Control facts (Pangolin wiki, read 2026-11-30)
+
+- Four groups of Live Control objects: Cue, Master, Projection Zone, ProTracks; the LC panel can target several selected zones at once; Blackout can "Reset Live Control of all Zones". So each zone has its own LC, and our "lasers sharing a zone" are the same LC object: last write wins (implemented).
+- Calculation order: Cue LC → Master LC → Zone LC by default; the configuration can swap Master and Zone. Within one LC, size first, zoom last.
+- Not documented: how layers combine (multiply/add/override) for position/size/rotation, and whether LC output is clipped by BAM/safety. Our wall/clamp is our own safety layer on top; BEYOND's BAM/zone limits still apply after it. Verify the combination maths on a real BEYOND.
+- Sources: https://wiki.pangolin.com/beyond:livecontrol , https://wiki.pangolin.com/doku.php?id=beyond%3Aconfiguration_dialog_box

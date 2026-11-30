@@ -112,13 +112,59 @@ export function safePos(s: StudioState, p: Vec2): Vec2 {
   }
   return { x, y };
 }
-const safeLasers = (s: StudioState): StudioState => ({ ...s, lasers: s.lasers.map((l) => {
-  const q = safePos(s, l.pos);
+const inMask = (s: StudioState, p: Vec2) =>
+  s.safety.masks.some((m) => m.enabled && p.x > m.rect[0] && p.x < m.rect[2] && p.y > m.rect[1] && p.y < m.rect[3]);
+const clampArea = (s: StudioState, p: Vec2): Vec2 => {
+  const [x0, y0, x1, y1] = s.safety.safeArea;
+  return { x: clamp(p.x, x0, x1), y: clamp(p.y, y0, y1) };
+};
+// Walk from `from` toward `to` and stop just before entering a mask.
+function walk(s: StudioState, from: Vec2, to: Vec2): Vec2 {
+  const N = 400;
+  let last = from;
+  for (let i = 1; i <= N; i++) {
+    const q = { x: from.x + ((to.x - from.x) * i) / N, y: from.y + ((to.y - from.y) * i) / N };
+    if (inMask(s, q)) return last;
+    last = q;
+  }
+  return to;
+}
+// Wall behaviour for a moving beam: the safe area and enabled masks act like solid walls.
+// The beam stops at the wall and can slide along it; it never jumps through a mask.
+export function blockMove(s: StudioState, from: Vec2, to: Vec2): Vec2 {
+  const start = inMask(s, from) ? safePos(s, from) : clampArea(s, from);
+  const target = clampArea(s, to);
+  const direct = walk(s, start, target);
+  if (direct === target) return target;
+  const slides = [walk(s, start, { x: target.x, y: start.y }), walk(s, start, { x: start.x, y: target.y })]
+    .map((p) => walk(s, p, { x: p.x === start.x ? target.x : p.x, y: p.y === start.y ? target.y : p.y }));
+  const d = (p: Vec2) => Math.hypot(p.x - target.x, p.y - target.y);
+  return [direct, ...slides].sort((u, v) => d(u) - d(v))[0];
+}
+// Apply walls to every laser that moved; lasers that did not move but now violate a
+// changed safety setting are pushed out to the nearest edge.
+const wallLasers = (prev: StudioState, next: StudioState): StudioState => ({ ...next, lasers: next.lasers.map((l) => {
+  const old = prev.lasers.find((x) => x.id === l.id)!;
+  const moved = old.pos.x !== l.pos.x || old.pos.y !== l.pos.y;
+  const q = moved ? blockMove(next, old.pos, l.pos) : safePos(next, l.pos);
   return q.x === l.pos.x && q.y === l.pos.y ? l : { ...l, pos: q };
 }) });
-function syncZoneLive(s: StudioState): StudioState {
+// BEYOND keeps one Live Control object per projection zone. Lasers sharing a zone are
+// driving the same object, so the last laser moved wins and the others show that value.
+function shareZones(s: StudioState, movedIds: number[]): StudioState {
+  if (!movedIds.length) return s;
+  const src = new Map<number, Laser>();
+  for (const l of s.lasers) if (movedIds.includes(l.id)) for (const z of l.zoneIds) src.set(z, l);
+  return { ...s, lasers: s.lasers.map((l) => {
+    if (movedIds.includes(l.id)) return l;
+    const m = l.zoneIds.map((z) => src.get(z)).find(Boolean);
+    return m ? { ...l, pos: { ...m.pos }, size: { ...m.size }, rotation: m.rotation } : l;
+  }) };
+}
+function syncZoneLive(s: StudioState, movedIds: number[] = []): StudioState {
   return { ...s, zones: s.zones.map((z) => {
-    const l = s.lasers.find((x) => x.zoneIds.includes(z.id));
+    const users = s.lasers.filter((x) => x.zoneIds.includes(z.id));
+    const l = users.find((x) => movedIds.includes(x.id)) ?? users[0];
     return l ? { ...z, live: { ...z.live, posX: l.pos.x, posY: l.pos.y, sizeX: l.size.x, sizeY: l.size.y, rotation: l.rotation } } : z;
   }) };
 }
@@ -126,8 +172,10 @@ function syncZoneLive(s: StudioState): StudioState {
 export function reduce(s: StudioState, c: Command): StudioState {
   const next = reduceRaw(s, c);
   if (next === s) return s;
-  if (ZONE_LIVE_CMDS.has(c.t)) return syncZoneLive(safeLasers(next));
-  if (c.t === "setSafety") return syncZoneLive(safeLasers(next)); // tighter safety pulls live positions in
+  if (ZONE_LIVE_CMDS.has(c.t) || c.t === "setSafety") {
+    const moved = "ids" in c ? c.ids : c.t === "setLaserZones" ? [c.laser] : [];
+    return syncZoneLive(shareZones(wallLasers(s, next), moved), moved);
+  }
   return next;
 }
 
