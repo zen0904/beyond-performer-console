@@ -114,33 +114,34 @@ export function safePos(s: StudioState, p: Vec2): Vec2 {
 }
 const inMask = (s: StudioState, p: Vec2) =>
   s.safety.masks.some((m) => m.enabled && p.x > m.rect[0] && p.x < m.rect[2] && p.y > m.rect[1] && p.y < m.rect[3]);
-const clampArea = (s: StudioState, p: Vec2): Vec2 => {
-  const [x0, y0, x1, y1] = s.safety.safeArea;
-  return { x: clamp(p.x, x0, x1), y: clamp(p.y, y0, y1) };
-};
-// Walk from `from` toward `to` and stop just before entering a mask.
-function walk(s: StudioState, from: Vec2, to: Vec2): Vec2 {
-  const N = 400;
-  let last = from;
-  for (let i = 1; i <= N; i++) {
-    const q = { x: from.x + ((to.x - from.x) * i) / N, y: from.y + ((to.y - from.y) * i) / N };
-    if (inMask(s, q)) return last;
-    last = q;
-  }
-  return to;
-}
-// Wall behaviour for a moving beam: the safe area and enabled masks act like solid walls.
-// The beam stops at the wall and can slide along it; it never jumps through a mask.
+// Rubber-band walls: inside a margin M before a wall, movement is compressed more and
+// more the further the finger pulls; the beam approaches the wall but never reaches or
+// crosses it. f(t) maps "raw distance from wall" to "shown distance from wall".
+const M = 0.12;
+const soft = (t: number) => (t >= M ? t : M * Math.exp((t - M) / M));
+
 export function blockMove(s: StudioState, from: Vec2, to: Vec2): Vec2 {
-  const start = inMask(s, from) ? safePos(s, from) : clampArea(s, from);
-  const target = clampArea(s, to);
-  const direct = walk(s, start, target);
-  if (direct === target) return target;
-  const slides = [walk(s, start, { x: target.x, y: start.y }), walk(s, start, { x: start.x, y: target.y })]
-    .map((p) => walk(s, p, { x: p.x === start.x ? target.x : p.x, y: p.y === start.y ? target.y : p.y }));
-  const d = (p: Vec2) => Math.hypot(p.x - target.x, p.y - target.y);
-  return [direct, ...slides].sort((u, v) => d(u) - d(v))[0];
+  const [x0, y0, x1, y1] = s.safety.safeArea;
+  let x = to.x, y = to.y;
+  // safe area: each edge pushes back
+  if (x - x0 < M) x = x0 + soft(x - x0);
+  if (x1 - x < M) x = x1 - soft(x1 - x);
+  if (y - y0 < M) y = y0 + soft(y - y0);
+  if (y1 - y < M) y = y1 - soft(y1 - y);
+  // masks: the face on the side the beam is coming from pushes back
+  for (const m of s.safety.masks) {
+    if (!m.enabled) continue;
+    const [a, b, c, d] = m.rect;
+    const overlapY = y > b - M && y < d + M, overlapX = x > a - M && x < c + M;
+    if (from.x <= a && overlapY) { if (a - x < M) x = a - soft(a - x); }
+    else if (from.x >= c && overlapY) { if (x - c < M) x = c + soft(x - c); }
+    else if (from.y <= b && overlapX) { if (b - y < M) y = b - soft(b - y); }
+    else if (from.y >= d && overlapX) { if (y - d < M) y = d + soft(y - d); }
+  }
+  const q = { x, y };
+  return inMask(s, q) ? safePos(s, q) : q; // last-resort guarantee
 }
+
 // Apply walls to every laser that moved; lasers that did not move but now violate a
 // changed safety setting are pushed out to the nearest edge.
 const wallLasers = (prev: StudioState, next: StudioState): StudioState => ({ ...next, lasers: next.lasers.map((l) => {
