@@ -11,6 +11,7 @@ import { Btn, CapBadge, Encoder, Fader, Tabs, XYPad } from "./controls";
 type P = { s: StudioState; send: (c: Command) => void; be: Backend };
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const deg = (v: number) => `${Math.round(v)}°`;
+const cap1 = (t: string) => (t === "fx" ? "FX" : t.charAt(0).toUpperCase() + t.slice(1));
 const cap = (be: Backend, f: Feature) => be.capabilities[f];
 
 /* ───────────── Selection ───────────── */
@@ -133,17 +134,17 @@ export function PresetPool({ s, send, columns = 6, slots = 24 }: P & { columns?:
   return (
     <div className="pool">
       <div className="pool-head">
-        <Tabs items={POOLS.map((k) => [k, k.toUpperCase()] as [PoolKind, string])} value={kind} onChange={(k) => { setKind(k); setPick(null); }} />
+        <Tabs items={POOLS.map((k) => [k, cap1(k)] as [PoolKind, string])} value={kind} onChange={(k) => { setKind(k); setPick(null); }} />
       </div>
       <div className="pool-modes">
         {(["store", "update", "delete", "rename", "move", "copy"] as PoolMode[]).map((m) => (
           <Btn key={m} on={mode === m} kind={m === "store" || m === "update" ? "store" : m === "delete" ? "danger" : undefined}
-            onClick={() => { setMode(mode === m ? "apply" : m); setPick(null); }}>{m.toUpperCase()}</Btn>
+            onClick={() => { setMode(mode === m ? "apply" : m); setPick(null); }}>{cap1(m)}</Btn>
         ))}
-        <Btn on={multi.length > 0} onClick={() => setMulti(multi.length ? [] : [-1])}>MULTI</Btn>
-        <Btn onClick={() => send({ t: "presetOp", kind, op: "release", id: 0 })}>RELEASE</Btn>
+        <Btn on={multi.length > 0} onClick={() => setMulti(multi.length ? [] : [-1])}>Multi</Btn>
+        <Btn onClick={() => send({ t: "presetOp", kind, op: "release", id: 0 })}>Release</Btn>
       </div>
-      {mode !== "apply" && <div className="mode-banner">{mode.toUpperCase()} — {pick !== null ? "tap destination" : "tap a preset slot"}</div>}
+      {mode !== "apply" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a preset slot"}</div>}
       <div className="pool-grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
         {Array.from({ length: Math.max(slots, ...items.map((i) => i.id)) }, (_, i) => i + 1).map((id) => {
           const p = items.find((x) => x.id === id);
@@ -214,12 +215,12 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
         </div>
         <div className="seg">
           {(["store", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
-            <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{m.toUpperCase()}</Btn>
+            <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{cap1(m)}</Btn>
           ))}
         </div>
-        <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>STOP ALL</Btn>
+        <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>Stop All</Btn>
       </div>
-      {mode !== "go" && <div className="mode-banner">{mode.toUpperCase()} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
+      {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
       <div className="cuegrid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {cues.map((c) => {
           const focused = s.focusedCue === cueKey(c);
@@ -662,10 +663,10 @@ export function SafetyPage({ s, send, be }: P) {
     <div className="safety">
       <div className="safety-big">
         <button className={`big-safety ${sf.outputEnabled ? "armed" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !sf.outputEnabled } })}>
-          LASER OUTPUT<b>{sf.outputEnabled ? "ENABLED" : "DISABLED"}</b>
+          Laser Output<b>{sf.outputEnabled ? "Enabled" : "Disabled"}</b>
         </button>
         <button className={`big-safety bo ${sf.blackout ? "armed" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !sf.blackout } })}>
-          BLACKOUT<b>{sf.blackout ? "ON" : "OFF"}</b>
+          Blackout<b>{sf.blackout ? "ON" : "OFF"}</b>
         </button>
       </div>
       <div className="safety-cols">
@@ -716,7 +717,7 @@ export function LivePage({ s, send, be }: P) {
     <div className="live">
       <div className="stage-tools">
         <Tabs items={[["master", "Master"], ["cue", "Cue"], ["zone", "Zone"]] as const} value={tab} onChange={setTab} big />
-        <Btn on={s.paused} kind="warn" onClick={() => send({ t: "setPause", on: !s.paused })}>{s.paused ? "PAUSED" : "Pause"}</Btn>
+        <Btn on={s.paused} kind="warn" onClick={() => send({ t: "setPause", on: !s.paused })}>{s.paused ? "Paused" : "Pause"}</Btn>
         <CapBadge cap={cap(be, tab === "master" ? "liveMaster" : tab === "cue" ? "liveCue" : "liveZone")} />
       </div>
       {tab === "master" && (
@@ -781,7 +782,7 @@ export function TimelinePage({ s, send, be, compact }: P & { compact?: boolean }
           {tl.loop && <div className="tl-loop" style={{ left: 120 + tl.loop[0] * tl.zoom, width: (tl.loop[1] - tl.loop[0]) * tl.zoom }} />}
           {tl.tracks.map((tr) => (
             <div key={tr.id} className={`tl-track kind-${tr.kind}`}
-              onDoubleClick={(e) => { const t = sn(fromX(e.clientX)); setTl({ clips: [...tl.clips, { id: Math.max(0, ...tl.clips.map((c) => c.id)) + 1, track: tr.id, start: t, length: 4, label: tr.kind === "cue" ? "New Cue" : tr.kind.toUpperCase() }] }); }}>
+              onDoubleClick={(e) => { const t = sn(fromX(e.clientX)); setTl({ clips: [...tl.clips, { id: Math.max(0, ...tl.clips.map((c) => c.id)) + 1, track: tr.id, start: t, length: 4, label: tr.kind === "cue" ? "New Cue" : cap1(tr.kind) }] }); }}>
               <div className="tl-name">{tr.name}<small>{tr.kind}</small></div>
               {tl.clips.filter((c) => c.track === tr.id).map((c) => (
                 <div key={c.id} className={`tl-clip ${sel.includes(c.id) ? "on" : ""}`} style={{ left: 120 + c.start * tl.zoom, width: c.length * tl.zoom }}
@@ -814,7 +815,7 @@ export function TimelinePage({ s, send, be, compact }: P & { compact?: boolean }
           <Btn on={tc.follow} onClick={() => send({ t: "setTimecode", patch: { follow: !tc.follow } })}>Follow</Btn>
           <Encoder label="Offset (fr)" value={tc.offset} min={-300} max={300} reset={0} fmt={(v) => `${Math.round(v)}`} onChange={(v) => send({ t: "setTimecode", patch: { offset: Math.round(v) } })} />
           <Encoder label="Slot" value={tc.slot} min={1} max={8} fmt={(v) => `${Math.round(v)}`} onChange={(v) => send({ t: "setTimecode", patch: { slot: Math.round(v) } })} />
-          <span className="tag">Sync: {tc.sync.toUpperCase()}</span>
+          <span className="tag">Sync: {cap1(tc.sync)}</span>
           <CapBadge cap={cap(be, "timecode")} />
         </div>
       )}
@@ -864,7 +865,7 @@ export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; 
   return (
     <div className="statusbar">
       <span className="brand">BEYOND<b>STUDIO</b></span>
-      <span className={`st ${s.connected ? "ok" : "bad"}`}>ENGINE {s.connected ? "ONLINE" : "OFFLINE"}</span>
+      <span className={`st ${s.connected ? "ok" : "bad"}`}>Engine {s.connected ? "online" : "offline"}</span>
       <span className={`st ${online === s.projectors.length ? "ok" : "warn"}`}>FB4 {online}/{s.projectors.length}</span>
       <span className="st">NET OK</span>
       <span className={`st tc ${tc.running ? "ok" : ""}`}>TC {String(Math.floor(fr / f / 60) % 60).padStart(2, "0")}:{String(Math.floor(fr / f) % 60).padStart(2, "0")}:{String(fr % f).padStart(2, "0")} {tc.source}</span>
@@ -872,10 +873,10 @@ export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; 
       <span className="st">SEL {s.selection.length ? s.selection.join(",") : "—"}</span>
       <span className="st stcue">{running.length ? `▶ ${running.map((c) => c.name).slice(0, 2).join(", ")}${running.length > 2 ? ` +${running.length - 2}` : ""}` : "No cue"}</span>
       <span className="spacer" />
-      <button className="st layout" onClick={() => setLayout(layout === "touch" ? "desk" : "touch")}>{layout === "touch" ? "TOUCH" : "DESK"} ⇄</button>
-      <button className={`st pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>PAUSE</button>
-      <button className={`st bo ${s.safety.blackout ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !s.safety.blackout } })}>BLACKOUT</button>
-      <button className={`st out ${s.safety.outputEnabled ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !s.safety.outputEnabled } })}>{s.safety.outputEnabled ? "LASERS ON" : "LASERS OFF"}</button>
+      <button className="st layout" onClick={() => setLayout(layout === "touch" ? "desk" : "touch")}>{layout === "touch" ? "Touch" : "Desk"} ⇄</button>
+      <button className={`st pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>Pause</button>
+      <button className={`st bo ${s.safety.blackout ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !s.safety.blackout } })}>Blackout</button>
+      <button className={`st out ${s.safety.outputEnabled ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !s.safety.outputEnabled } })}>{s.safety.outputEnabled ? "Lasers On" : "Lasers Off"}</button>
     </div>
   );
 }

@@ -393,3 +393,5 @@ button.st.out.on{box-shadow:none}
 .pnum{left:4px}
 .pslot.active{background:#000;box-shadow:inset 0 0 0 2px var(--run)}
 .pslot.active .pname{background:#2a8a2a;color:#fff}
+.pslot.active,.pslot.active:hover{background:#000}
+.big-safety{letter-spacing:0;font-size:1em}
