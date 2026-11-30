@@ -82,6 +82,16 @@ export type FxNode = {
   direction: 1 | -1; repeat: number; beatSync: boolean;
 };
 
+// BEYOND 5.5 native Zone.UGC members verified by original OSC feedback.
+export const NATIVE_UGC_FIELDS = [
+  "SizeX", "SizeY", "PositionX", "PositionY", "RotationZ",
+  "LinearityX", "LinearityY", "KeystoneX", "KeystoneY",
+  "PincussionX", "PincussionY", "PincussionOffsetX", "PincussionOffsetY",
+  "BowX", "BowY", "BowOffsetX", "BowOffsetY", "ShearX", "ShearY",
+  "SymmetryX", "SymmetryY", "SymmetryOffsetX", "SymmetryOffsetY",
+] as const;
+export type NativeUgcField = (typeof NATIVE_UGC_FIELDS)[number];
+
 export type ZoneGeometry = {
   sizeX: number; sizeY: number; posX: number; posY: number; rotation: number;
   linX: number; linY: number; symX: number; symY: number; symOffset: number;
@@ -108,6 +118,13 @@ export type Zone = {
   live: { brightness: number; size: number; speed: number; posX: number; posY: number; sizeX: number; sizeY: number; rotation: number };
   // Beam Attenuation Map: brightness multiplier per cell (0 = blocked, 1 = full).
   bam: { cols: number; rows: number; cells: number[] };
+  // Real BEYOND Zone Setup UGC calibration (percent-style values, not Live Control).
+  nativeUgc?: Partial<Record<NativeUgcField, number>>;
+  // BEYOND's native Mesh response exposes four corners, not interior nodes.
+  nativeMeshCorners?: {
+    ax: number; ay: number; bx: number; by: number;
+    cx: number; cy: number; dx: number; dy: number;
+  };
   nativeGeometry?: {
     ugcFirst: boolean;
     correctionType: string;

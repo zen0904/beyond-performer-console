@@ -44,6 +44,7 @@ export type Command =
   | { t: "setZoneRouting"; zone: number; projectorIds: number[] }
   | { t: "queryZoneBam"; zone: number }
   | { t: "queryZoneGeometry"; zone: number }
+  | { t: "queryZoneUgc"; zone: number }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
   | { t: "setLaserZones"; laser: number; zoneIds: number[] }
@@ -167,6 +168,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "loadNativeCuePoints":
     case "queryZoneBam":
     case "queryZoneGeometry":
+    case "queryZoneUgc":
     case "setNativeCuePoint":
     case "insertNativeCuePoint":
     case "deleteNativeCuePoint": return s;

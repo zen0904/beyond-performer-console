@@ -83,6 +83,63 @@ pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
     result
 }
 
+/// The BEYOND 5.5 native MoboLaser protocol exposes UGC and the four
+/// original mesh corner points. Unlike Zone Live Control, this is calibration
+/// state, with the original coordinate signs supplied by BEYOND.
+#[derive(Debug)]
+pub struct NativeZoneCalibration {
+    pub ugc: Value,
+    pub mesh: Value,
+}
+
+pub fn read_zone_calibration(zone: u32, host: &str) -> Result<NativeZoneCalibration, String> {
+    if zone == 0 {
+        return Err("Native Zone IDs start at one".into());
+    }
+    let index = zone - 1;
+    // A short-lived socket avoids stealing responses from the shared Cue
+    // thumbnail session; no extra service or persistent connection is created.
+    let mut ws = connect_native(host)?;
+    request(&mut ws, json!({"Cmd":"ugc","ugc":{"index":index}}))?;
+    request(&mut ws, json!({"Cmd":"mesh","mesh":{"index":index}}))?;
+    let started = Instant::now();
+    let mut ugc = None;
+    let mut mesh = None;
+    while started.elapsed() < Duration::from_secs(4) {
+        match ws.read() {
+            Ok(Message::Text(raw)) => {
+                let Ok(packet) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                match packet["topic"].as_str() {
+                    Some("ugc") if packet["ugc"]["index"].as_u64() == Some(index as u64) =>
+                        ugc = Some(packet["ugc"].clone()),
+                    Some("mesh") if packet["mesh"]["index"].as_u64() == Some(index as u64) =>
+                        mesh = Some(packet["mesh"].clone()),
+                    Some("error") => {
+                        return Err(format!("BEYOND native calibration: {}",
+                            packet["text"].as_str().unwrap_or("unknown error")));
+                    }
+                    _ => {}
+                }
+                if ugc.is_some() && mesh.is_some() { break; }
+            }
+            Ok(Message::Ping(data)) => {
+                ws.send(Message::Pong(data)).map_err(|e| e.to_string())?;
+            }
+            Ok(Message::Close(_)) => return Err("BEYOND closed calibration stream".into()),
+            Err(Error::Io(ref e)) if matches!(e.kind(),
+                io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock) => {},
+            Err(e) => return Err(format!("BEYOND MoboLaser calibration: {e}")),
+            _ => {},
+        }
+    }
+    Ok(NativeZoneCalibration {
+        ugc: ugc.ok_or("BEYOND did not return native UGC")?,
+        mesh: mesh.ok_or("BEYOND did not return native Mesh corners")?,
+    })
+}
+
 fn connect_native(host: &str) -> Result<MoboSocket, String> {
     let (mut ws, _) = connect(format!("ws://{host}:8085/"))
         .map_err(|e| format!("BEYOND native MoboLaser 8085: {e}"))?;

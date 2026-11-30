@@ -2,7 +2,7 @@
 
 import { CAPS, reduce, type Backend, type Command, type Feature } from "./backend";
 import { FX_FEEDBACK, MAIN_GRID_NOTES, type Layer } from "../performer-midi";
-import { initialState, type Capability, type NativeCueVectorFrame, type StudioState } from "./model";
+import { initialState, NATIVE_UGC_FIELDS, type Capability, type NativeCueVectorFrame, type NativeUgcField, type StudioState } from "./model";
 
 type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
 type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void };
@@ -320,6 +320,8 @@ export class LiveBackend implements Backend {
       void this.request("queryProjector", { id }).catch((e: Error) => this.log("Projector " + id + " " + e.message));
     }
     for (let id = 1; id <= countZ; id++) {
+      void this.readNativeCalibration(id)
+        .catch((e: Error) => this.log("Zone " + id + " native calibration: " + e.message));
       const index = id - 1;
       for (const field of ["Name", "ProjectorIndex"] as const) {
         void this.request("queryObject", { property: "Zone." + index + "." + field })
@@ -351,6 +353,35 @@ export class LiveBackend implements Backend {
     }
   }
 
+  private async readNativeCalibration(zoneId: number) {
+    // Read the original calibration from BEYOND's built-in MoboLaser 8085.
+    // PangoScript OSC uses the opposite Y sign for some fields; do not mix.
+    const packet = await this.request("queryNativeZoneCalibration",
+      { zone: zoneId }, "nativeZoneCalibration");
+    const ugc = packet.ugc as Record<string, unknown> | undefined;
+    const mesh = packet.mesh as Record<string, unknown> | undefined;
+    if (!ugc || !mesh) throw new Error("BEYOND native calibration response is incomplete");
+    const nativeUgc: Partial<Record<NativeUgcField, number>> = {};
+    for (const field of NATIVE_UGC_FIELDS) {
+      const key = field.charAt(0).toLowerCase() + field.slice(1);
+      const value = ugc[key];
+      if (typeof value === "number" && Number.isFinite(value)) nativeUgc[field] = value;
+    }
+    const points = ["ax", "ay", "bx", "by", "cx", "cy", "dx", "dy"] as const;
+    const validMesh = points.every((field) => typeof mesh[field] === "number"
+      && Number.isFinite(mesh[field]));
+    if (Object.keys(nativeUgc).length !== NATIVE_UGC_FIELDS.length || !validMesh) {
+      throw new Error("BEYOND native UGC/Mesh fields missing");
+    }
+    const nativeMeshCorners = Object.fromEntries(points.map((field) =>
+      [field, mesh[field] as number])) as {
+      ax: number; ay: number; bx: number; by: number;
+      cx: number; cy: number; dx: number; dy: number;
+    };
+    this.emit({ ...this.state, zones: this.state.zones.map((z) =>
+      z.id === zoneId ? { ...z, nativeUgc, nativeMeshCorners } : z) });
+  }
+
   private async queryLaserEnabled() {
     await this.request("queryObject", { property: "Status.LaserEnabled" });
   }
@@ -379,6 +410,8 @@ export class LiveBackend implements Backend {
             .catch((e: Error) => this.log("Projector " + projector.id + " readback: " + e.message));
         }
         for (const zone of this.state.zones) {
+          void this.readNativeCalibration(zone.id)
+            .catch((e: Error) => this.log("Zone " + zone.id + " native calibration: " + e.message));
           for (const field of ["SizeX", "SizeY", "PositionX", "PositionY", "Brightness"] as const) {
             void this.request("queryObject", { property: "Zone." + (zone.id - 1) + "." + field })
               .catch((e: Error) => this.log("Zone " + zone.id + " native readback: " + e.message));
@@ -605,9 +638,9 @@ export class LiveBackend implements Backend {
         continue;
       }
       if (typeof item.value !== "number" || !Number.isFinite(item.value)) continue;
-      const projectorQuery = this.projectorQueries.get(requestId);
       const field = tail.split("/").at(-1);
       const v = item.value;
+      const projectorQuery = this.projectorQueries.get(requestId);
       if (projectorQuery && tail.startsWith(requestId + "/projector/" + projectorQuery.id + "/")) {
         const id = projectorQuery.id;
         if (field) projectorQuery.seen.add(field);
@@ -991,6 +1024,10 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
+      case "queryZoneUgc": {
+        await this.readNativeCalibration(cmd.zone);
+        return;
+      }
       case "queryZoneGeometry": {
         const packet = await this.request("queryNativeZoneGeometry",
           { zone: cmd.zone }, "nativeZoneGeometry");

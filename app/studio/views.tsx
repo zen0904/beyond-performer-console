@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Backend, Command, Feature } from "./backend";
 import {
-  cueKey, gridMesh, hasLiveOffset, attrFamily,
+  cueKey, gridMesh, hasLiveOffset, attrFamily, NATIVE_UGC_FIELDS,
   type Cue, type FxCategory, type Laser, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
   type NativeCueVectorFrame, type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
@@ -821,6 +821,24 @@ export function ZonePage({ s, send, be }: P) {
         {be.name === "Windows / BEYOND native" && <div className="panel">
           <div className="tool-title">BEYOND native Geometric Correction</div>
           <Btn onClick={() => send({ t: "queryZoneGeometry", zone: zid })}>Read native correction</Btn>
+          <Btn onClick={() => send({ t: "queryZoneUgc", zone: zid })}>Read native UGC + Mesh</Btn>
+          {z.nativeMeshCorners && <div className="muted" style={{ marginTop: 8 }}>
+            Native Mesh corners (interior nodes not returned):
+            {(["a", "b", "c", "d"] as const).map((point) => (
+              <span key={point} style={{ marginLeft: 10 }}>
+                {point.toUpperCase()} ({z.nativeMeshCorners![point + "x" as keyof typeof z.nativeMeshCorners]?.toFixed(2)},
+                {z.nativeMeshCorners![point + "y" as keyof typeof z.nativeMeshCorners]?.toFixed(2)})
+              </span>
+            ))}
+          </div>}
+          {z.nativeUgc && <div style={{ display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 6, marginTop: 8 }}>
+            {NATIVE_UGC_FIELDS.map((field) => (
+              <div className="muted" key={field}>
+                {field}: <strong>{z.nativeUgc?.[field]?.toFixed(3) ?? "—"}</strong>
+              </div>
+            ))}
+          </div>}
           {z.nativeGeometry && <>
             <div className="muted">Calculation order: {z.nativeGeometry.ugcFirst
               ? "UGC first" : "Free-form Mesh first"}</div>

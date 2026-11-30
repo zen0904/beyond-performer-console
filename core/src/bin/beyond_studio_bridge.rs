@@ -142,6 +142,10 @@ enum ClientPacket {
         request_id: String,
         property: String,
     },
+    QueryNativeZoneCalibration {
+        request_id: String,
+        zone: u32,
+    },
     SetNativeZoneProjector {
         request_id: String,
         zone: u32,
@@ -363,6 +367,13 @@ enum ServerPacket {
         zone: u32,
         ugc_first: bool,
         correction_type: String,
+    },
+    NativeZoneCalibration {
+        protocol: &'static str,
+        request_id: String,
+        zone: u32,
+        ugc: serde_json::Value,
+        mesh: serde_json::Value,
     },
     NativeZoneDistribution {
         protocol: &'static str,
@@ -1936,6 +1947,15 @@ fn handle_packet(
                     request_id: Some(request_id),
                 }),
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::QueryNativeZoneCalibration { request_id, zone } => {
+            match cue_mobo::read_zone_calibration(zone, beyond_host) {
+                Ok(native) => Some(ServerPacket::NativeZoneCalibration {
+                    protocol: PROTOCOL,
+                    request_id, zone, ugc: native.ugc, mesh: native.mesh,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
         ClientPacket::SetTimecode {
