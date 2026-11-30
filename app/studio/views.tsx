@@ -277,6 +277,10 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
             <Encoder label="Cue brightness" value={cue.nativeBrightness} min={0} max={100}
               fmt={(v) => String(Math.round(v)) + "%"}
               onChange={(v) => set({ nativeBrightness: v })} />}
+          {cue.nativeAnimationSpeed !== undefined &&
+            <Encoder label="Animation speed" value={cue.nativeAnimationSpeed} min={0} max={400}
+              fmt={(v) => String(Math.round(v)) + "%"}
+              onChange={(v) => set({ nativeAnimationSpeed: v })} />}
           <Encoder label="Fade in" value={cue.fadeIn} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ fadeIn: v })} />
           <Encoder label="Fade out" value={cue.fadeOut} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ fadeOut: v })} />
           <Encoder label="Delay" value={cue.delay} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ delay: v })} />

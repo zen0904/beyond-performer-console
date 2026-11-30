@@ -77,7 +77,7 @@ export class LiveBackend implements Backend {
   private projectorQueries = new Map<string, number>();
   // Actual BEYOND 5.5 Zone names and single assigned ProjectorIndex.
   private zoneQueries = new Map<string, { id: number; field: "Name" | "ProjectorIndex" }>();
-  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" }>();
+  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" | "animationSpeed" }>();
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
@@ -159,8 +159,9 @@ export class LiveBackend implements Backend {
       });
     }
     if (type === "queryObject" && typeof data.property === "string") {
-      const cueType = /^WS\.(\d+)\.(\d+)\.CueType$/.exec(data.property);
-      if (cueType) this.cueQueries.set(requestId, { page: Number(cueType[1]) + 1, slot: Number(cueType[2]) + 1, kind: "cueType" });
+      const nativeCue = /^WS\.(\d+)\.(\d+)\.(CueType|AnimationSpeed)$/.exec(data.property);
+      if (nativeCue) this.cueQueries.set(requestId, { page: Number(nativeCue[1]) + 1, slot: Number(nativeCue[2]) + 1,
+        kind: nativeCue[3] === "CueType" ? "cueType" : "animationSpeed" });
       const zone = /^Zone\.(\d+)\.(Name|ProjectorIndex)$/.exec(data.property);
       if (zone) this.zoneQueries.set(requestId, { id: Number(zone[1]) + 1, field: zone[2] as "Name" | "ProjectorIndex" });
     }
@@ -387,7 +388,7 @@ export class LiveBackend implements Backend {
       presets: p.presets ?? this.state.presets,
       cues: p.cues?.map((cue) => {
         const old = this.state.cues.find((c) => c.page === cue.page && c.slot === cue.slot);
-        return old ? { ...cue, nativeCueType: old.nativeCueType, nativeBrightness: old.nativeBrightness } : cue;
+        return old ? { ...cue, nativeCueType: old.nativeCueType, nativeBrightness: old.nativeBrightness, nativeAnimationSpeed: old.nativeAnimationSpeed } : cue;
       }) ?? this.state.cues,
       selection: p.selection ?? this.state.selection,
       touched: p.touched ?? this.state.touched,
@@ -510,6 +511,7 @@ export class LiveBackend implements Backend {
           if (query.kind === "playing") return { ...cue, running: v > 0.5 };
           if (query.kind === "brightness") return { ...cue, nativeBrightness: v };
           if (query.kind === "cueType") return { ...cue, nativeCueType: Math.round(v) };
+          if (query.kind === "animationSpeed") return { ...cue, nativeAnimationSpeed: v };
           if (query.kind === "captionColor") {
             const rgb = Math.round(v) & 0xffffff;
             const hex = (n: number) => n.toString(16).padStart(2, "0");
@@ -523,6 +525,7 @@ export class LiveBackend implements Backend {
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "caption" }).catch(() => {});
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "brightness" }).catch(() => {});
           void this.request("queryObject", { property: "WS." + (query.page - 1) + "." + (query.slot - 1) + ".CueType" }).catch(() => {});
+          void this.request("queryObject", { property: "WS." + (query.page - 1) + "." + (query.slot - 1) + ".AnimationSpeed" }).catch(() => {});
         }
       }
     }
@@ -603,6 +606,12 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot, brightness: cmd.patch.nativeBrightness,
           });
         }
+        if (cmd.patch.nativeAnimationSpeed !== undefined) {
+          await this.request("setObject", {
+            property: "WS." + (cmd.page - 1) + "." + (cmd.slot - 1) + ".AnimationSpeed",
+            value: cmd.patch.nativeAnimationSpeed,
+          });
+        }
         if (cmd.patch.name !== undefined) {
           await this.request("setCueCaption", {
             page: cmd.page, slot: cmd.slot, caption: cmd.patch.name,
@@ -617,7 +626,7 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot, color: gdiColor,
           });
         }
-        const { nativeBrightness, ...programmerPatch } = cmd.patch;
+        const { nativeBrightness, nativeAnimationSpeed, ...programmerPatch } = cmd.patch;
         if (Object.keys(programmerPatch).length > 0) {
           await this.programmer({ ...cmd, patch: programmerPatch });
         }
@@ -625,6 +634,11 @@ export class LiveBackend implements Backend {
           void this.request("queryCue", {
             page: cmd.page, slot: cmd.slot, kind: "brightness",
           }).catch((e: Error) => this.log("Cue brightness readback: " + e.message));
+        }
+        if (nativeAnimationSpeed !== undefined) {
+          void this.request("queryObject", {
+            property: "WS." + (cmd.page - 1) + "." + (cmd.slot - 1) + ".AnimationSpeed",
+          }).catch((e: Error) => this.log("Cue speed readback: " + e.message));
         }
         if (cmd.patch.name !== undefined) {
           void this.request("queryCue", {
