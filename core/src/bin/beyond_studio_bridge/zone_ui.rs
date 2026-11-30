@@ -71,6 +71,10 @@ fn snapshot(window: &str) -> Result<Value, String> {
         ["tree"].clone())
 }
 
+fn full_snapshot(window: &str) -> Result<Value, String> {
+    Ok(agent(&["snapshot", "--window-id", window, "--compact", "-i"])?["tree"].clone())
+}
+
 fn click(reference: &str) -> Result<(), String> {
     agent(&["click", reference]).map(|_| ())
 }
@@ -144,4 +148,155 @@ where
     })();
     if result.is_err() { cancel_dialog(&window); }
     result
+}
+
+fn select_zone(window: &str, zone: u32) -> Result<Value, String> {
+    if zone == 0 { return Err("Native zone ID must be one-based".into()); }
+    let mut tree = snapshot(window)?;
+    let (listbox, states) = zone_list(&tree).ok_or("Native Zone list not exposed")?;
+    let index = (zone - 1) as usize;
+    if !*states.get(index).ok_or("Native Zone not found")? {
+        agent(&["--headed", "focus", &listbox])?;
+        agent(&["press", "home"])?;
+        for _ in 0..index { agent(&["press", "down"])?; }
+        tree = snapshot(window)?;
+        if !zone_list(&tree).is_some_and(|(_, selected)| selected.get(index) == Some(&true)) {
+            return Err("BEYOND did not select requested Zone".into());
+        }
+    }
+    Ok(tree)
+}
+
+fn zone_destination_lists(tree: &Value) -> Result<(Vec<String>, Vec<String>), String> {
+    let lists = tree["children"].as_array()
+        .ok_or("Native destination dialog has no child controls")?
+        .iter().filter(|c| c["role"] == "listbox").collect::<Vec<_>>();
+    if lists.len() != 2 {
+        return Err("Expected available/selected destination lists".into());
+    }
+    let names = |list: &Value| list["children"].as_array().map(|a| {
+        a.iter().filter_map(|x| x["name"].as_str().map(str::to_owned)).collect()
+    }).unwrap_or_default();
+    Ok((names(lists[0]), names(lists[1])))
+}
+
+fn named_option(tree: &Value, name: &str) -> Option<String> {
+    if tree["role"] == "option" && tree["name"].as_str() == Some(name) {
+        return tree["ref_id"].as_str().map(str::to_owned);
+    }
+    tree["children"].as_array()?.iter().find_map(|c| named_option(c, name))
+}
+
+fn find_destination_dialog() -> Result<Option<String>, String> {
+    let data = agent(&["list-windows"])?;
+    Ok(data.as_array().and_then(|windows| windows.iter()
+        .find(|w| w["title"] == "Add zone - Select destination"
+            && w["app_name"] == "BEYOND.exe")
+        .and_then(|w| w["id"].as_str()).map(str::to_owned)))
+}
+
+/// Read BEYOND's persistent "Also to..." Zone->Zone distribution, or toggle
+/// one named destination. Uses the application's existing modal editors and
+/// only semantic accessibility refs; no coordinate assumptions.
+fn distribution_once<F>(
+    zone: u32,
+    toggle: Option<(&str, bool)>,
+    open_dialog: &mut F,
+) -> Result<Vec<String>, String>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    let mut window = find_dialog()?;
+    if window.is_none() {
+        open_dialog()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    let window = window.ok_or("BEYOND Projection zones dialog did not open")?;
+    let result = (|| {
+        let mut tree = select_zone(&window, zone)?;
+        let tab = named_ref(&tree, "Also to...").ok_or("BEYOND Also to tab unavailable")?;
+        click(&tab)?;
+        tree = full_snapshot(&window)?;
+        let edit = named_ref(&tree, "Edit...")
+            .ok_or("BEYOND distribution editor unavailable")?;
+        click(&edit)?;
+
+        let mut child = find_destination_dialog()?;
+        for _ in 0..12 {
+            if child.is_some() { break; }
+            thread::sleep(Duration::from_millis(200));
+            child = find_destination_dialog()?;
+        }
+        let child = child.ok_or("BEYOND distribution destination dialog did not open")?;
+        let work = (|| {
+            let mut tree = full_snapshot(&child)?;
+            let (available, selected) = zone_destination_lists(&tree)?;
+            let mut changed = false;
+            if let Some((target, enabled)) = toggle {
+                let present = selected.iter().any(|name| name == target);
+                if present != enabled {
+                    let source = if enabled { &available } else { &selected };
+                    if !source.iter().any(|name| name == target) {
+                        return Err(format!("BEYOND destination '{target}' was not found"));
+                    }
+                    let option = named_option(&tree, target)
+                        .ok_or("Native distribution option not accessible")?;
+                    click(&option)?;
+                    tree = full_snapshot(&child)?;
+                    let (_, after) = zone_destination_lists(&tree)?;
+                    if after.iter().any(|name| name == target) != enabled {
+                        return Err("BEYOND did not change destination selection".into());
+                    }
+                    changed = true;
+                }
+            }
+            let (_, names) = zone_destination_lists(&tree)?;
+            if changed {
+                let ok = named_ref(&tree, "OK").ok_or("Native distribution OK unavailable")?;
+                click(&ok)?;
+            } else {
+                cancel_dialog(&child);
+            }
+            Ok((names, changed))
+        })();
+        if work.is_err() { cancel_dialog(&child); }
+        let (names, changed) = work?;
+        tree = snapshot(&window)?;
+        if changed {
+            click(&named_ref(&tree, "OK").ok_or("Native Projection Zones OK unavailable")?)?;
+        } else {
+            cancel_dialog(&window);
+        }
+        Ok(names)
+    })();
+    if result.is_err() {
+        if let Ok(Some(child)) = find_destination_dialog() { cancel_dialog(&child); }
+        cancel_dialog(&window);
+    }
+    result
+}
+
+pub fn read_distribution<F>(zone: u32, mut open_dialog: F) -> Result<Vec<String>, String>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    distribution_once(zone, None, &mut open_dialog)
+}
+
+pub fn set_distribution<F>(
+    zone: u32, destination: &str, enabled: bool, mut open_dialog: F,
+) -> Result<Vec<String>, String>
+where
+    F: FnMut() -> Result<(), String>,
+{
+    distribution_once(zone, Some((destination, enabled)), &mut open_dialog)?;
+    let saved = distribution_once(zone, None, &mut open_dialog)?;
+    if saved.iter().any(|name| name == destination) != enabled {
+        return Err("BEYOND did not persist Also to distribution".into());
+    }
+    Ok(saved)
 }

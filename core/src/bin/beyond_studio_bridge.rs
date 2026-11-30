@@ -96,6 +96,16 @@ enum ClientPacket {
         zone: u32,
         projector_index: u32,
     },
+    QueryNativeZoneDistribution {
+        request_id: String,
+        zone: u32,
+    },
+    SetNativeZoneDistribution {
+        request_id: String,
+        zone: u32,
+        destination: String,
+        enabled: bool,
+    },
     SetCueBrightness {
         request_id: String,
         page: u32,
@@ -278,6 +288,12 @@ enum ServerPacket {
     Feedback {
         protocol: &'static str,
         items: Vec<beyond_studio_core::beyond::OscFeedback>,
+    },
+    NativeZoneDistribution {
+        protocol: &'static str,
+        request_id: String,
+        zone: u32,
+        destinations: Vec<String>,
     },
     FrameSent {
         protocol: &'static str,
@@ -1553,6 +1569,42 @@ fn handle_packet(
                     request_id: Some(request_id),
                 }),
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::QueryNativeZoneDistribution { request_id, zone } => {
+            #[cfg(windows)]
+            let result = zone_ui::read_distribution(zone, || {
+                backend.lock().unwrap().open_projection_zones_dialog()
+                    .map_err(|e| format!("{e:?}"))
+            });
+            #[cfg(not(windows))]
+            let result: Result<Vec<String>, String> =
+                Err("Native Zone distribution requires Windows BEYOND".into());
+            match result {
+                Ok(destinations) => Some(ServerPacket::NativeZoneDistribution {
+                    protocol: PROTOCOL,
+                    request_id, zone, destinations,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
+        ClientPacket::SetNativeZoneDistribution {
+            request_id, zone, destination, enabled,
+        } => {
+            #[cfg(windows)]
+            let result = zone_ui::set_distribution(zone, &destination, enabled, || {
+                backend.lock().unwrap().open_projection_zones_dialog()
+                    .map_err(|e| format!("{e:?}"))
+            });
+            #[cfg(not(windows))]
+            let result: Result<Vec<String>, String> =
+                Err("Native Zone distribution requires Windows BEYOND".into());
+            match result {
+                Ok(destinations) => Some(ServerPacket::NativeZoneDistribution {
+                    protocol: PROTOCOL,
+                    request_id, zone, destinations,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
         ClientPacket::SetNativeZoneProjector {

@@ -744,6 +744,19 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
+      case "queryZoneDistribution": case "setZoneDistribution": {
+        const result = cmd.t === "queryZoneDistribution"
+          ? await this.request("queryNativeZoneDistribution", { zone: cmd.zone }, "nativeZoneDistribution")
+          : await this.request("setNativeZoneDistribution", {
+              zone: cmd.zone, destination: cmd.destination, enabled: cmd.enabled,
+            }, "nativeZoneDistribution");
+        const names = Array.isArray(result.destinations)
+          ? result.destinations.filter((name): name is string => typeof name === "string")
+          : [];
+        this.emit({ ...this.state, zones: this.state.zones.map((z) =>
+          z.id === cmd.zone ? { ...z, alsoToZoneNames: names } : z) });
+        return;
+      }
       case "setZoneRouting": {
         const projector = cmd.projectorIds[0];
         if (cmd.projectorIds.length !== 1 || projector === undefined) {

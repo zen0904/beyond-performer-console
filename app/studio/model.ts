@@ -91,7 +91,8 @@ export type ZoneGeometry = {
 export type Zone = {
   id: number;
   name: string;
-  projectorIds: number[]; // a zone can output to several projectors
+  projectorIds: number[]; // BEYOND native primary projector; local backend may use multiple
+  alsoToZoneNames?: string[]; // native BEYOND "Also to..." Zone->Zone distribution
   enabled: boolean;
   routing: string;
   geometry: ZoneGeometry;

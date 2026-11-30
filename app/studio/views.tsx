@@ -584,6 +584,22 @@ export function ZonePage({ s, send, be }: P) {
             </Btn>
           ))}
         </div>
+        {be.name === "Windows / BEYOND native" && (
+          <div className="routing-edit">
+            <span className="re-label">Also to zones</span>
+            <Btn onClick={() => send({ t: "queryZoneDistribution", zone: zid })}>Read BEYOND</Btn>
+            {s.zones.filter((other) => other.id !== zid).map((other) => (
+              <Btn key={other.id} on={z.alsoToZoneNames?.includes(other.name) ?? false}
+                onClick={() => send({ t: "setZoneDistribution", zone: zid,
+                  destination: other.name, enabled: !(z.alsoToZoneNames?.includes(other.name) ?? false) })}>
+                {other.name}
+              </Btn>
+            ))}
+            {z.alsoToZoneNames?.filter((name) => !s.zones.some((other) => other.name === name))
+              .map((name) => <span key={name} className="tag">Also to: {name}</span>)}
+            {z.alsoToZoneNames === undefined && <span className="muted">Not read yet</span>}
+          </div>
+        )}
         <div className="routing-edit">
           <span className="re-label">Played by</span>
           {s.lasers.map((l) => (
