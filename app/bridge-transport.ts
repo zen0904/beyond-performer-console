@@ -376,13 +376,18 @@ function isNativeBridge() {
   return socket?.url.includes(":8766/ws") ?? false;
 }
 
-function queryNativeLaserEnabled() {
+function queryNativeLiveState() {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return;
-  socket.send(JSON.stringify({
-    protocol: "beyond-studio/v1", type: "queryObject",
-    requestId: "performer-laser-" + ++nativeRequestNumber,
-    property: "Status.LaserEnabled",
-  }));
+  for (const [label, property] of [
+    ["laser", "Status.LaserEnabled"],
+    ["bright", "Master.Brightness"],
+  ]) {
+    socket.send(JSON.stringify({
+      protocol: "beyond-studio/v1", type: "queryObject",
+      requestId: "performer-" + label + "-" + ++nativeRequestNumber,
+      property,
+    }));
+  }
 }
 
 function handleBridgeMessage(raw: string) {
@@ -399,15 +404,24 @@ function handleBridgeMessage(raw: string) {
       applyMidiFeedback(message.midi);
     } else if (message.type === "feedback" && Array.isArray(message.items)) {
       for (const { key, value } of message.items) {
-        if (!key.startsWith("/beyond-studio/query/performer-laser-")) continue;
-        const active = value > 0.5;
-        const controls: FeedbackItem[] = [{
-          id: "MASTER-4", sourceId: "MASTER-ENABLE",
-          active, value: active ? 127 : 0,
-          color: feedbackColor("MASTER-ENABLE", active),
-        }];
-        cacheFeedback(controls);
-        dispatchFeedback(controls);
+        let controls: FeedbackItem[] = [];
+        if (key.startsWith("/beyond-studio/query/performer-laser-")) {
+          const active = value > 0.5;
+          controls = [{
+            id: "MASTER-4", sourceId: "MASTER-ENABLE",
+            active, value: active ? 127 : 0,
+            color: feedbackColor("MASTER-ENABLE", active),
+          }];
+        } else if (key.startsWith("/beyond-studio/query/performer-bright-")) {
+          controls = [{
+            id: "BRIGHT", sourceId: "BRIGHT",
+            value: Math.max(0, Math.min(127, Math.round(value * 127 / 100))),
+          }];
+        }
+        if (controls.length) {
+          cacheFeedback(controls);
+          dispatchFeedback(controls);
+        }
       }
     } else if (message.type === "error" && message.requestId?.startsWith("performer-midi-")) {
       console.error("BEYOND native MIDI:", message.error);
@@ -474,9 +488,9 @@ function connectDirect() {
     socket.onopen = () => {
       dispatchTransportState("connected");
       if (isNativeBridge()) {
-        queryNativeLaserEnabled();
+        queryNativeLiveState();
         if (laserEnabledTimer) clearInterval(laserEnabledTimer);
-        laserEnabledTimer = setInterval(queryNativeLaserEnabled, 1000);
+        laserEnabledTimer = setInterval(queryNativeLiveState, 1000);
       }
     };
 

@@ -102,9 +102,7 @@ function Pad({
 
   const shownLabel =
     id === "MASTER-2"
-      ? feedbackActive
-        ? "BLACKOUT ON"
-        : "Blackout"
+      ? "Blackout"
       : id === "MASTER-3"
         ? feedbackActive
           ? "PAUSED"
@@ -570,7 +568,7 @@ export default function Home() {
         <div className="master">
           <div className="caption">Master Functions</div>
           {["Physics","Blackout","Pause","Enable / Disable"].map((label, i) => (
-            <Pad key={label} id={`MASTER-${i+1}`} label={label} mode={i === 1 || i === 2 || i === 3 ? "toggle" : "momentary"} onEvent={onEvent}/>
+            <Pad key={label} id={`MASTER-${i+1}`} label={label} mode={i === 2 || i === 3 ? "toggle" : "momentary"} onEvent={onEvent}/>
           ))}
         </div>
       </section>
