@@ -167,6 +167,25 @@ impl BeyondBackend {
         )
     }
 
+    /// Native Cue Brightness belongs to the selected BEYOND grid Cue, not
+    /// Studio's global Master Brightness.
+    pub fn set_cue_brightness(
+        &self,
+        page: u32,
+        slot: u32,
+        brightness: f32,
+    ) -> Result<(), SendError> {
+        if page == 0 || slot == 0 {
+            return Err(SendError::Transport(
+                "Cue page and slot are one-based".into(),
+            ));
+        }
+        self.send_osc(
+            format!("/b/WS/{}/{}/Brightness", page - 1, slot - 1),
+            vec![OscArg::Float(brightness)],
+        )
+    }
+
     /// Read all scalar properties exposed by the native Projector Object Tree.
     /// Feedback is emitted asynchronously with keys:
     ///   "{address_prefix}/projector/{logical_id}/{NativePropertyName}"

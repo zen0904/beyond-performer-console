@@ -87,6 +87,12 @@ enum ClientPacket {
         request_id: String,
         property: String,
     },
+    SetCueBrightness {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        brightness: f32,
+    },
     SetCueCaption {
         request_id: String,
         page: u32,
@@ -233,6 +239,7 @@ enum CueQueryKind {
     Empty,
     CaptionColor,
     Caption,
+    Brightness,
 }
 
 #[derive(Debug, Serialize)]
@@ -1517,9 +1524,39 @@ fn handle_packet(
                             )
                         }
                     }
+                    CueQueryKind::Brightness => {
+                        if page == 0 || slot == 0 {
+                            Err(beyond_studio_core::SendError::Transport(
+                                "Cue page and slot are one-based".into(),
+                            ))
+                        } else {
+                            backend.query_object(
+                                &address,
+                                &format!("WS.{}.{}.Brightness", page - 1, slot - 1),
+                            )
+                        }
+                    }
                 }
             };
             match result {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::SetCueBrightness {
+            request_id,
+            page,
+            slot,
+            brightness,
+        } => {
+            match backend
+                .lock()
+                .unwrap()
+                .set_cue_brightness(page, slot, brightness)
+            {
                 Ok(()) => Some(ServerPacket::Ack {
                     protocol: PROTOCOL,
                     request_id: Some(request_id),
