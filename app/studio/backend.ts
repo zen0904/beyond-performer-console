@@ -45,6 +45,7 @@ export type Command =
   | { t: "setTimecode"; patch: Partial<Timecode> }
   | { t: "saveWorkspace"; as?: string }
   | { t: "openWorkspace"; name: string }
+  | { t: "openNativeWorkspace"; name: string }
   | { t: "setPage"; page: number };
 
 export type Feature =
@@ -289,11 +290,13 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     }
     case "openWorkspace":
       return { ...s, workspace: { ...s.workspace, name: c.name.replace(/\.bwx$/, ""), dirty: false } };
+    case "openNativeWorkspace":
+      return s;
     case "setPage": return { ...s, workspace: { ...s.workspace, page: c.page } };
   }
 }
 
-const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "openWorkspace"]);
+const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "openWorkspace", "openNativeWorkspace"]);
 
 const UNDOABLE = (c: Command) => !DIRTY_FREE.has(c.t) && !["setTimeline", "setTimecode", "clear", "clearAll"].includes(c.t)
   || c.t === "selectLasers";

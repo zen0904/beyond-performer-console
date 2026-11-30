@@ -81,6 +81,7 @@ export class LiveBackend implements Backend {
   private laserEnabledQueries = new Set<string>();
   private cuePages = new Set<number>();
   private showsDirectory = "";
+  private nativeWorkspacesDirectory = "";
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private statusPolling = false;
   private queue: Promise<void> = Promise.resolve();
@@ -203,6 +204,7 @@ export class LiveBackend implements Backend {
     void this.queryLaserEnabled();
     this.loadCuePage(1);
     void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
+    void this.refreshNativeWorkspaces().catch((e: Error) => this.log("BEYOND workspaces: " + e.message));
   }
 
   private async queryLaserEnabled() {
@@ -259,6 +261,30 @@ export class LiveBackend implements Backend {
     });
   }
 
+  private async refreshNativeWorkspaces() {
+    const packet = await this.request("listNativeWorkspaces", {}, "nativeWorkspaceList");
+    this.nativeWorkspacesDirectory = String(packet.directory);
+    this.emit({
+      ...this.state,
+      workspace: {
+        ...this.state.workspace,
+        nativeWorkspaces: packet.names as string[],
+      },
+    });
+  }
+
+  private async openNativeWorkspace(name: string) {
+    if (!this.nativeWorkspacesDirectory) await this.refreshNativeWorkspaces();
+    if (!this.state.workspace.nativeWorkspaces?.includes(name)) {
+      throw new Error("BEYOND Workspace not found: " + name);
+    }
+    const path = this.nativeWorkspacesDirectory + "/" + name;
+    // Existing core OpenWorkspace sends BEYOND's official OSC LoadWorkspace
+    // request. An OSC send acknowledgement is NOT confirmation of full load.
+    await this.command("openWorkspace", { path });
+    this.log("BEYOND LoadWorkspace requested: " + name);
+  }
+
   private async studioShowPath(fileName: string): Promise<string> {
     if (!this.showsDirectory) await this.refreshShows();
     return this.showsDirectory + "/" + fileName;
@@ -311,6 +337,7 @@ export class LiveBackend implements Backend {
         ...saved.workspace,
         name, path, dirty: false,
         recent: original.workspace.recent,
+        nativeWorkspaces: original.workspace.nativeWorkspaces,
       },
     });
     this.programmerState(program);
@@ -620,6 +647,9 @@ export class LiveBackend implements Backend {
         return;
       case "openWorkspace":
         await this.loadStudioShow(cmd.name);
+        return;
+      case "openNativeWorkspace":
+        await this.openNativeWorkspace(cmd.name);
         return;
       default: throw new Error("No bridge mapping");
     }

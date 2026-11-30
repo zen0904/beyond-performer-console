@@ -161,6 +161,7 @@ export type Workspace = {
   dirty: boolean;
   autosave: string;
   recent: string[];
+  nativeWorkspaces?: string[]; // BEYOND's real .BeyondWorkspace files, not Studio .zenlaser
   page: number;
   pages: string[];
 };

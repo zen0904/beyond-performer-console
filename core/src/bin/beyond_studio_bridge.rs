@@ -188,6 +188,9 @@ enum ClientPacket {
         request_id: String,
         image_name: String,
     },
+    ListNativeWorkspaces {
+        request_id: String,
+    },
     ListShows {
         request_id: String,
     },
@@ -287,6 +290,12 @@ enum ServerPacket {
         frames: u64,
         fps: f32,
         error: Option<String>,
+    },
+    NativeWorkspaceList {
+        protocol: &'static str,
+        request_id: String,
+        directory: String,
+        names: Vec<String>,
     },
     ShowList {
         protocol: &'static str,
@@ -1817,6 +1826,30 @@ fn handle_packet(
                 )),
             }
         }
+        ClientPacket::ListNativeWorkspaces { request_id } => {
+            let directory = beyond_workspace_directory();
+            match std::fs::read_dir(&directory) {
+                Ok(entries) => {
+                    let mut names: Vec<String> = entries
+                        .filter_map(Result::ok)
+                        .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()))
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .filter(|name| name.to_ascii_lowercase().ends_with(".beyondworkspace"))
+                        .collect();
+                    names.sort();
+                    Some(ServerPacket::NativeWorkspaceList {
+                        protocol: PROTOCOL,
+                        request_id,
+                        directory: directory.to_string_lossy().into_owned(),
+                        names,
+                    })
+                }
+                Err(e) => Some(error_packet(
+                    Some(request_id),
+                    format!("list BEYOND workspaces failed: {e}"),
+                )),
+            }
+        }
         ClientPacket::ListShows { request_id } => {
             let directory = studio_shows_directory();
             let result =
@@ -2191,6 +2224,12 @@ fn error_packet(request_id: Option<String>, error: String) -> ServerPacket {
         request_id,
         error,
     }
+}
+
+fn beyond_workspace_directory() -> std::path::PathBuf {
+    env::var_os("BEYOND_WORKSPACES_DIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\BEYOND55\Workspaces"))
 }
 
 fn studio_shows_directory() -> std::path::PathBuf {
