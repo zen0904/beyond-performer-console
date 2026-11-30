@@ -155,8 +155,9 @@ fn frame_payload(
 mod imp {
     use super::*;
     use std::{ffi::CString, ptr};
-    use windows_sys::Win32::Foundation::HWND;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HWND};
     use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
+    use windows_sys::Win32::System::Threading::CreateMutexA;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         FindWindowA, SendMessageA, WM_COPYDATA, WM_USER,
     };
@@ -175,9 +176,19 @@ mod imp {
         }
 
         pub fn beyond_started(&self) -> Result<bool, SdkError> {
-            // The public DLL uses a named mutex for "started" and the core window for
-            // "ready". For transport purposes the core window is the useful state.
-            Ok(self.core_window().is_ok())
+            // Match Pangolin's public ldbBeyondExeStarted exactly:
+            // CreateMutex("PangolinBEYOND"), then ERROR_ALREADY_EXISTS means BEYOND
+            // already owns the named mutex.
+            const MUTEX_NAME: &[u8] = b"PangolinBEYOND\0";
+            let handle = unsafe { CreateMutexA(std::ptr::null(), 1, MUTEX_NAME.as_ptr()) };
+            let last_error = unsafe { GetLastError() };
+            let started = handle.is_null() || last_error == ERROR_ALREADY_EXISTS;
+            if !handle.is_null() {
+                unsafe {
+                    CloseHandle(handle);
+                }
+            }
+            Ok(started)
         }
 
         pub fn beyond_ready(&self) -> Result<bool, SdkError> {
@@ -259,7 +270,8 @@ mod imp {
         }
 
         pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
-            let value = self.send_core(WM_SETTIMECODE_OFFSET, milliseconds as isize as usize)?;
+            let value =
+                self.send_core_params(WM_SETTIMECODE_OFFSET, milliseconds as isize as usize, 1)?;
             if value < 0 {
                 Err(SdkError::CallFailed("WM_SETTIMECODE"))
             } else {
@@ -355,8 +367,17 @@ mod imp {
         }
 
         fn send_core(&self, offset: u32, wparam: usize) -> Result<isize, SdkError> {
+            self.send_core_params(offset, wparam, 0)
+        }
+
+        fn send_core_params(
+            &self,
+            offset: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> Result<isize, SdkError> {
             let window = self.core_window()?;
-            Ok(unsafe { SendMessageA(window, WM_USER + offset, wparam, 0) })
+            Ok(unsafe { SendMessageA(window, WM_USER + offset, wparam, lparam) })
         }
 
         fn core_query(&self, offset: u32, wparam: usize) -> Result<i32, SdkError> {
