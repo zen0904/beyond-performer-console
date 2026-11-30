@@ -86,6 +86,7 @@ export class LiveBackend implements Backend {
   private nativeWorkspacesDirectory = "";
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private statusPolling = false;
+  private zonePollTicks = 0;
   private queue: Promise<void> = Promise.resolve();
   private renderQueue: Promise<void> = Promise.resolve();
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -234,6 +235,14 @@ export class LiveBackend implements Backend {
       const sdk = await this.request("sdkStatus", {}, "sdkStatus");
       void this.queryLaserEnabled().catch(() => {});
       void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
+      // Pick up native Zone assignments changed directly in BEYOND without reload.
+      if (++this.zonePollTicks % 5 === 0) {
+        for (const zone of this.state.zones) {
+          for (const field of ["Name", "ProjectorIndex"] as const) {
+            void this.request("queryObject", { property: "Zone." + (zone.id - 1) + "." + field }).catch(() => {});
+          }
+        }
+      }
       const state = this.state;
       const nextTimeline = {
         ...state.timeline,
