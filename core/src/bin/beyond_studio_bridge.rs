@@ -45,10 +45,31 @@ enum ClientPacket {
         #[serde(default)]
         request_id: Option<String>,
     },
+    QueryTimecode {
+        request_id: String,
+    },
+    QueryCue {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        kind: CueQueryKind,
+    },
+    QueryObject {
+        request_id: String,
+        property: String,
+    },
     Capabilities {
         #[serde(default)]
         request_id: Option<String>,
     },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum CueQueryKind {
+    Playing,
+    Empty,
+    CaptionColor,
 }
 
 #[derive(Debug, Serialize)]
@@ -277,6 +298,54 @@ fn handle_packet(raw: &str, backend: &SharedBackend, beyond_host: &str) -> Optio
                 Err(e) => Some(error_packet(request_id, format!("{e:?}"))),
             }
         }
+        ClientPacket::QueryTimecode { request_id } => {
+            let address = query_address(&request_id);
+            match backend.lock().unwrap().query_timecode(&address) {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::QueryCue {
+            request_id,
+            page,
+            slot,
+            kind,
+        } => {
+            let address = query_address(&request_id);
+            let result = {
+                let mut backend = backend.lock().unwrap();
+                match kind {
+                    CueQueryKind::Playing => backend.query_cue_playing(&address, page, slot),
+                    CueQueryKind::Empty => backend.query_cue_empty(&address, page, slot),
+                    CueQueryKind::CaptionColor => {
+                        backend.query_cue_caption_color(&address, page, slot)
+                    }
+                }
+            };
+            match result {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::QueryObject {
+            request_id,
+            property,
+        } => {
+            let address = query_address(&request_id);
+            match backend.lock().unwrap().query_object(&address, &property) {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
         ClientPacket::Capabilities { request_id } => Some(ServerPacket::Capabilities {
             protocol: PROTOCOL,
             request_id,
@@ -365,6 +434,21 @@ fn error_packet(request_id: Option<String>, error: String) -> ServerPacket {
         request_id,
         error,
     }
+}
+
+fn query_address(request_id: &str) -> String {
+    let safe: String = request_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(96)
+        .collect();
+    format!("/beyond-studio/query/{safe}")
 }
 
 fn env_u16(name: &str, default: u16) -> u16 {

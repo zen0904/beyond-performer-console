@@ -94,6 +94,66 @@ impl BeyondBackend {
         self.talk_command("ResetOscFeedback")
     }
 
+    /// Ask BEYOND to evaluate GetTimeCode and send the numeric result through its
+    /// OSC Client. This works on 5.6 without the 5.8 HTTP API.
+    pub fn query_timecode(&mut self, osc_address: &str) -> Result<(), SendError> {
+        self.query_expression(osc_address, "GetTimeCode")
+    }
+
+    pub fn query_cue_playing(
+        &mut self,
+        osc_address: &str,
+        page: u32,
+        slot: u32,
+    ) -> Result<(), SendError> {
+        self.query_expression(osc_address, &format!("CuePlaying({page},{slot})"))
+    }
+
+    pub fn query_cue_empty(
+        &mut self,
+        osc_address: &str,
+        page: u32,
+        slot: u32,
+    ) -> Result<(), SendError> {
+        self.query_expression(osc_address, &format!("CueEmpty({page},{slot})"))
+    }
+
+    pub fn query_cue_caption_color(
+        &mut self,
+        osc_address: &str,
+        page: u32,
+        slot: u32,
+    ) -> Result<(), SendError> {
+        self.query_expression(osc_address, &format!("GetCueCaptionColor({page},{slot})"))
+    }
+
+    /// One-shot read of a PangoScript object property. The property grammar is
+    /// deliberately limited to dotted identifiers/indexes; arbitrary script text
+    /// is not accepted through this API.
+    pub fn query_object(
+        &mut self,
+        osc_address: &str,
+        object_property: &str,
+    ) -> Result<(), SendError> {
+        if !valid_object_property(object_property) {
+            return Err(SendError::Transport(
+                "invalid BEYOND object property".into(),
+            ));
+        }
+        self.query_expression(osc_address, object_property)
+    }
+
+    fn query_expression(&mut self, osc_address: &str, expression: &str) -> Result<(), SendError> {
+        if !valid_osc_address(osc_address) {
+            return Err(SendError::Transport("invalid OSC query address".into()));
+        }
+        self.talk_command(&format!(
+            "OscOut {}, {}",
+            pango_string(osc_address),
+            expression
+        ))
+    }
+
     pub fn poll_osc_feedback(&self) -> Result<Vec<Feedback>, SendError> {
         let packets = self.osc.poll().map_err(io_err)?;
         let mut out = Vec::new();
@@ -131,11 +191,30 @@ impl BeyondBackend {
     }
 
     fn talk_command(&mut self, command: &str) -> Result<(), SendError> {
-        let port = self.config.talk_tcp_port;
-        let talk = self.talk.as_mut().ok_or_else(|| {
-            SendError::Transport(format!("{command} requires BEYOND Talk TCP on port {port}"))
-        })?;
-        let replies = talk.send(command).map_err(io_err)?;
+        // The bridge is allowed to start before BEYOND. Connect lazily on the first
+        // Talk-dependent command, so Windows/BEYOND startup order does not matter.
+        if self.talk.is_none() {
+            self.enable_talk().map_err(io_err)?;
+        }
+
+        let result = self
+            .talk
+            .as_mut()
+            .expect("Talk client was initialized above")
+            .send(command);
+
+        let replies = match result {
+            Ok(replies) => replies,
+            Err(e) => {
+                // Drop the dead stream. Do not replay this command automatically:
+                // the write may have reached BEYOND before the read failed, and
+                // repeating a cue/FX command could execute it twice. The next
+                // command reconnects cleanly.
+                self.talk = None;
+                return Err(io_err(e));
+            }
+        };
+
         if replies
             .iter()
             .any(|s| s.to_ascii_uppercase().contains("ERROR"))
@@ -299,7 +378,8 @@ impl Backend for BeyondBackend {
             ZoneGeometry => Supported,
             Selection | Position | Color | Cues | ZoneMesh | Projector | Safety | LiveMaster
             | LiveCue | LiveZone | QuickFx | Timeline | Workspace => WriteOnly,
-            Presets | ShapeEditor | FxEditor | ColorCalibration | Bam | Timecode => Unsupported,
+            Timecode => ReadOnly,
+            Presets | ShapeEditor | FxEditor | ColorCalibration | Bam => Unsupported,
         }
     }
 
@@ -456,13 +536,28 @@ fn io_err(e: io::Error) -> SendError {
     SendError::Transport(e.to_string())
 }
 
+fn valid_object_property(property: &str) -> bool {
+    let property = property.trim();
+    !property.is_empty()
+        && property
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_'))
+        && !property.starts_with('.')
+        && !property.ends_with('.')
+        && !property.contains("..")
+}
+
+fn valid_osc_address(address: &str) -> bool {
+    address.starts_with('/')
+        && address.len() > 1
+        && address
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '_' | '-' | '.'))
+}
+
 fn object_to_b_address(property: &str) -> Result<String, SendError> {
     let property = property.trim();
-    if property.is_empty()
-        || property
-            .chars()
-            .any(|c| matches!(c, '*' | '?' | '{' | '}' | '[' | ']'))
-    {
+    if !valid_object_property(property) {
         return Err(SendError::Transport(
             "invalid BEYOND object property for /b/ gateway".into(),
         ));
