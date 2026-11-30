@@ -127,6 +127,10 @@ pub enum Command {
         zone: u32,
         muted: bool,
     },
+    SetLaserZones {
+        laser: u32,
+        zone_ids: Vec<u32>,
+    },
     ResetZoneLive {
         ids: Vec<u32>,
     },
@@ -163,7 +167,8 @@ impl Command {
             Command::SetPosition { .. }
             | Command::SetAttr { .. }
             | Command::ResetZoneLive { .. }
-            | Command::SetZoneMute { .. } => Feature::LiveZone,
+            | Command::SetZoneMute { .. }
+            | Command::SetLaserZones { .. } => Feature::LiveZone,
             Command::PlayCue { .. }
             | Command::StopCue { .. }
             | Command::StopAll
@@ -216,6 +221,7 @@ pub trait Backend {
 pub struct MockBackend {
     pub values: BTreeMap<String, f32>,
     pub selection: Vec<u32>,
+    pub laser_zones: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Backend for MockBackend {
@@ -285,6 +291,9 @@ impl Backend for MockBackend {
                 value,
             } => {
                 set(format!("cue-live/{page}/{slot}/{key}"), *value, &mut out);
+            }
+            Command::SetLaserZones { laser, zone_ids } => {
+                self.laser_zones.insert(*laser, zone_ids.clone());
             }
             Command::ResetZoneLive { ids } => {
                 for id in ids {

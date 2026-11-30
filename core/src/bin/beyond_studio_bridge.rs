@@ -1765,6 +1765,9 @@ fn handle_packet(
             )),
         },
         ClientPacket::LoadProgrammer { request_id, state } => {
+            if let Err(error) = sync_programmer_routing(backend, &state) {
+                return Some(error_packet(Some(request_id), error));
+            }
             let state = {
                 let mut guard = programmer.lock().unwrap();
                 *guard = Some(ProgrammerEngine::new(state));
@@ -1820,6 +1823,9 @@ fn handle_packet(
             };
 
             if let Err(error) = send_programmer_hardware(backend, &hardware_commands) {
+                // SetLaserZones mutates only our local routing table, so restore it
+                // together with the programmer snapshot if a later hardware write fails.
+                let _ = sync_programmer_routing(backend, &before);
                 if let Some(engine) = programmer.lock().unwrap().as_mut() {
                     engine.state = before;
                 }
@@ -1910,11 +1916,11 @@ fn programmer_hardware_commands(
 
     for change in &result.laser_changes {
         let p = &change.patch;
-        if p.zone_ids.is_some() {
-            return Err(
-                "programmer zone routing changes are not wired here; use setLaserZones/setZoneRouting"
-                    .into(),
-            );
+        if let Some(zone_ids) = &p.zone_ids {
+            out.push(Command::SetLaserZones {
+                laser: change.id,
+                zone_ids: zone_ids.clone(),
+            });
         }
         if p.fx.as_ref().is_some_and(|fx| !fx.is_empty()) {
             return Err(
@@ -1973,6 +1979,19 @@ fn programmer_hardware_commands(
     }
 
     Ok(out)
+}
+
+fn sync_programmer_routing(backend: &SharedBackend, state: &ProgrammerState) -> Result<(), String> {
+    let mut backend = backend.lock().unwrap();
+    for laser in &state.lasers {
+        backend
+            .send(&Command::SetLaserZones {
+                laser: laser.id,
+                zone_ids: laser.zone_ids.clone(),
+            })
+            .map_err(|e| format!("failed to sync laser {} zone routing: {e:?}", laser.id))?;
+    }
+    Ok(())
 }
 
 fn send_programmer_hardware(backend: &SharedBackend, commands: &[Command]) -> Result<(), String> {

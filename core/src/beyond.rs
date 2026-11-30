@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, io};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+};
 
 use crate::{
     osc::{OscArg, OscClient, OscMessage},
@@ -12,8 +15,12 @@ pub struct BeyondConfig {
     pub osc_port: u16,
     pub local_osc_port: u16,
     pub talk_tcp_port: u16,
-    /// UI laser id -> BEYOND OSC zone index. If absent, id 1 maps to zone index 0.
+    /// Logical Studio zone id -> BEYOND zero-based OSC zone index.
+    /// If absent, logical zone 1 maps to BEYOND zone index 0.
     pub zone_map: BTreeMap<u32, u32>,
+    /// Studio laser id -> one or more logical Studio zone ids.
+    /// If a laser has no entry, it falls back to a same-numbered zone for backward compatibility.
+    pub laser_zones: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Default for BeyondConfig {
@@ -27,6 +34,7 @@ impl Default for BeyondConfig {
             local_osc_port: 9000,
             talk_tcp_port: 16063,
             zone_map: BTreeMap::new(),
+            laser_zones: BTreeMap::new(),
         }
     }
 }
@@ -179,6 +187,43 @@ impl BeyondBackend {
             .unwrap_or_else(|| logical_id.saturating_sub(1))
     }
 
+    fn laser_zone_indices(&self, laser_id: u32) -> Vec<u32> {
+        let logical = self
+            .config
+            .laser_zones
+            .get(&laser_id)
+            .cloned()
+            .unwrap_or_else(|| vec![laser_id]);
+
+        logical
+            .into_iter()
+            .filter(|zone| *zone > 0)
+            .map(|zone| self.zone_index(zone))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn selected_zone_indices(&self, laser_ids: &[u32]) -> Vec<u32> {
+        laser_ids
+            .iter()
+            .flat_map(|laser| self.laser_zone_indices(*laser))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn set_laser_zones(&mut self, laser: u32, zone_ids: &[u32]) {
+        let zones = zone_ids
+            .iter()
+            .copied()
+            .filter(|zone| *zone > 0)
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect::<Vec<_>>();
+        self.config.laser_zones.insert(laser, zones);
+    }
+
     fn projector_index(&self, logical_id: u32) -> u32 {
         logical_id.saturating_sub(1)
     }
@@ -233,8 +278,8 @@ impl BeyondBackend {
         )
     }
 
-    fn reset_zone_live(&mut self, logical_id: u32) -> Result<(), SendError> {
-        let zone = self.zone_index(logical_id);
+    fn reset_zone_live_zone(&mut self, logical_zone: u32) -> Result<(), SendError> {
+        let zone = self.zone_index(logical_zone);
         if let Some(talk) = self.talk.as_mut() {
             // PangoScript zone indexes are 1-based while the OSC zone path is zero-based.
             talk.send(&format!("ControlZone {}", zone + 1))
@@ -387,8 +432,7 @@ impl Backend for BeyondBackend {
         match cmd {
             Command::SelectLasers(ids) => {
                 self.send_osc("/beyond/general/UnselectAllZones", vec![])?;
-                for id in ids {
-                    let zone = self.zone_index(*id);
+                for zone in self.selected_zone_indices(ids) {
                     self.send_osc(
                         format!("/beyond/zone/{zone}/select"),
                         vec![OscArg::Float(1.0)],
@@ -397,15 +441,14 @@ impl Backend for BeyondBackend {
                 self.selection = ids.clone();
             }
             Command::SetPosition { ids, x, y } => {
-                for id in ids {
-                    let zone = self.zone_index(*id);
+                for zone in self.selected_zone_indices(ids) {
                     self.send_zone_live(zone, "posx", x.clamp(-1.0, 1.0) * 32767.0)?;
                     self.send_zone_live(zone, "posy", y.clamp(-1.0, 1.0) * 32767.0)?;
                 }
             }
             Command::SetAttr { ids, attr, value } => {
-                for id in ids {
-                    self.set_live_attr_for_zone(self.zone_index(*id), attr, *value)?;
+                for zone in self.selected_zone_indices(ids) {
+                    self.set_live_attr_for_zone(zone, attr, *value)?;
                 }
             }
             Command::PlayCue { page, slot, action } => match action {
@@ -472,9 +515,23 @@ impl Backend for BeyondBackend {
                 format!("/beyond/zone/{}/mute", self.zone_index(*zone)),
                 vec![OscArg::Float(if *muted { 1.0 } else { 0.0 })],
             )?,
+            Command::SetLaserZones { laser, zone_ids } => {
+                self.set_laser_zones(*laser, zone_ids);
+            }
             Command::ResetZoneLive { ids } => {
-                for id in ids {
-                    self.reset_zone_live(*id)?;
+                let logical_zones = ids
+                    .iter()
+                    .flat_map(|laser| {
+                        self.config
+                            .laser_zones
+                            .get(laser)
+                            .cloned()
+                            .unwrap_or_else(|| vec![*laser])
+                    })
+                    .filter(|zone| *zone > 0)
+                    .collect::<BTreeSet<_>>();
+                for zone in logical_zones {
+                    self.reset_zone_live_zone(zone)?;
                 }
             }
             Command::SetLiveControl { key, value } => self.set_master_attr(key, *value)?,
@@ -651,6 +708,65 @@ mod tests {
         assert_eq!(live_attr("red", 1.0).unwrap(), ("red", 255.0));
         let (_, size_x) = live_attr("sizeX", 0.6).unwrap();
         assert!((size_x - 60.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn laser_position_fans_out_to_all_routed_zones() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend
+            .send(&Command::SetLaserZones {
+                laser: 1,
+                zone_ids: vec![1, 3],
+            })
+            .unwrap();
+        backend
+            .send(&Command::SetPosition {
+                ids: vec![1],
+                x: 0.25,
+                y: -0.5,
+            })
+            .unwrap();
+
+        let mut messages = Vec::new();
+        for _ in 0..4 {
+            let mut buf = [0u8; 256];
+            let (n, _) = rx.recv_from(&mut buf).unwrap();
+            messages.push(decode_message(&buf[..n]).unwrap());
+        }
+        messages.sort_by(|a, b| a.address.cmp(&b.address));
+
+        let addresses = messages
+            .iter()
+            .map(|m| m.address.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            addresses,
+            vec![
+                "/beyond/zone/0/livecontrol/posx",
+                "/beyond/zone/0/livecontrol/posy",
+                "/beyond/zone/2/livecontrol/posx",
+                "/beyond/zone/2/livecontrol/posy",
+            ]
+        );
+
+        for msg in messages {
+            let value = match msg.args.as_slice() {
+                [OscArg::Float(v)] => *v,
+                other => panic!("unexpected OSC args: {other:?}"),
+            };
+            if msg.address.ends_with("posx") {
+                assert!((value - 8191.75).abs() < 0.01);
+            } else {
+                assert!((value + 16383.5).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

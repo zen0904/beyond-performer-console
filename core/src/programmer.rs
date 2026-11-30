@@ -208,6 +208,10 @@ pub enum ProgrammerCommand {
         attr: String,
         value: f32,
     },
+    SetLaserZones {
+        laser: u32,
+        zone_ids: Vec<u32>,
+    },
     ApplyPreset {
         kind: PoolKind,
         id: u32,
@@ -358,6 +362,12 @@ impl ProgrammerEngine {
                     set_laser_attr(laser, attr, *value);
                 }
                 self.touch(ids, &attr_family(attr));
+            }
+            ProgrammerCommand::SetLaserZones { laser, zone_ids } => {
+                if let Some(target) = self.state.lasers.iter_mut().find(|l| l.id == *laser) {
+                    target.zone_ids = unique(zone_ids);
+                    target.zone_ids.retain(|zone| *zone > 0);
+                }
             }
             ProgrammerCommand::ApplyPreset { kind, id, ids } => {
                 let Some(preset) = self
@@ -716,6 +726,7 @@ fn undoable(command: &ProgrammerCommand) -> bool {
         ProgrammerCommand::SelectLasers { .. }
             | ProgrammerCommand::SetPosition { .. }
             | ProgrammerCommand::SetAttr { .. }
+            | ProgrammerCommand::SetLaserZones { .. }
             | ProgrammerCommand::ApplyPreset { .. }
             | ProgrammerCommand::StorePreset { .. }
             | ProgrammerCommand::PresetOp { .. }
@@ -1090,6 +1101,20 @@ mod tests {
         assert_eq!(cue.fade_in, 1.2);
         assert_eq!(cue.fade_out, 0.7);
         assert_eq!(cue.delay, 0.25);
+    }
+
+    #[test]
+    fn set_laser_zones_matches_cloud_json_and_updates_laser() {
+        let mut e = engine();
+        let cmd: ProgrammerCommand =
+            serde_json::from_str(r#"{"t":"setLaserZones","laser":1,"zoneIds":[3,1,3,0]}"#).unwrap();
+        let result = e.apply(&cmd);
+        assert_eq!(result.state.lasers[0].zone_ids, vec![3, 1]);
+        assert_eq!(result.laser_changes.len(), 1);
+        assert_eq!(
+            result.laser_changes[0].patch.zone_ids.as_deref(),
+            Some(&[3, 1][..])
+        );
     }
 
     #[test]
