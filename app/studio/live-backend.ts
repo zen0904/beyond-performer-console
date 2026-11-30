@@ -951,6 +951,11 @@ export class LiveBackend implements Backend {
         });
         return;
       }
+      case "saveNativeWorkspace": {
+        const result = await this.request("saveNativeWorkspace", {}, "nativeWorkspaceSaved");
+        this.log("BEYOND Workspace saved: " + String(result.path ?? ""));
+        return;
+      }
       case "saveWorkspace":
         await this.saveStudioShow(cmd.as ?? this.state.workspace.name);
         return;

@@ -21,6 +21,7 @@ export type Command =
   | { t: "cueOp"; op: "store" | "update" | "rename" | "delete" | "move" | "copy"; page: number; slot: number; to?: number; name?: string }
   | { t: "focusCue"; page: number; slot: number }
   | { t: "previewNativeCueFrame"; page: number; slot: number; timeMs: number }
+  | { t: "saveNativeWorkspace" }
   | { t: "loadNativeCuePoints"; page: number; slot: number }
   | { t: "setNativeCuePoint"; page: number; slot: number; frame: number; point: number;
       x?: number; y?: number; z?: number;
@@ -159,6 +160,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     s.lasers.map((l) => (ids.includes(l.id) ? f(l) : l));
   switch (c.t) {
     case "previewNativeCueFrame":
+    case "saveNativeWorkspace":
     case "loadNativeCuePoints":
     case "setNativeCuePoint": return s;
     case "selectLasers": return { ...s, selection: [...new Set(c.ids)] };
@@ -307,7 +309,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
   }
 }
 
-const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "openWorkspace", "openNativeWorkspace"]);
+const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "saveNativeWorkspace", "openWorkspace", "openNativeWorkspace"]);
 
 const UNDOABLE = (c: Command) => !DIRTY_FREE.has(c.t) && !["setTimeline", "setTimecode", "clear", "clearAll"].includes(c.t)
   || c.t === "selectLasers";

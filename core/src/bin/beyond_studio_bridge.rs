@@ -112,6 +112,9 @@ enum ClientPacket {
         page: u32,
         slot: u32,
     },
+    SaveNativeWorkspace {
+        request_id: String,
+    },
     SetNativeCuePoint {
         request_id: String,
         page: u32,
@@ -340,6 +343,12 @@ enum ServerPacket {
         slot: u32,
         time_ms: u32,
         png_base64: String,
+    },
+    NativeWorkspaceSaved {
+        protocol: &'static str,
+        request_id: String,
+        path: String,
+        byte_length: u64,
     },
     NativeCueRawFrames {
         protocol: &'static str,
@@ -1676,6 +1685,17 @@ fn handle_packet(
                     page_name: raw.page_name,
                     cue_name: raw.cue_name,
                     frames: raw.frames,
+                }),
+                Err(error) => Some(error_packet(Some(request_id), error)),
+            }
+        }
+        ClientPacket::SaveNativeWorkspace { request_id } => {
+            match cue_memory::save_native_workspace() {
+                Ok((path, byte_length)) => Some(ServerPacket::NativeWorkspaceSaved {
+                    protocol: PROTOCOL,
+                    request_id,
+                    path,
+                    byte_length,
                 }),
                 Err(error) => Some(error_packet(Some(request_id), error)),
             }

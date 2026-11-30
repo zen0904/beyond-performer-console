@@ -1155,7 +1155,12 @@ export function FilePage({ s, send, be }: P) {
         <div className="tool-title">Recent</div>
         {w.recent.map((r) => <button key={r} className="zone-row" onClick={() => send({ t: "openWorkspace", name: r })}><span>{r}</span></button>)}
         <div className="tool-title">BEYOND Workspaces · Native</div>
-        {w.activeNativePath && <div className="muted">Loaded in BEYOND: {w.activeNativePath}</div>}
+        {w.activeNativePath && <>
+          <div className="muted">Loaded in BEYOND: {w.activeNativePath}</div>
+          <div className="seg">
+            <Btn kind="store" onClick={() => send({ t: "saveNativeWorkspace" })}>Save BEYOND Workspace</Btn>
+          </div>
+        </>}
         {(w.nativeWorkspaces ?? []).map((name) => {
           const active = w.activeNativePath?.replaceAll("\\", "/").split("/").pop() === name;
           return <button key={name} className="zone-row"

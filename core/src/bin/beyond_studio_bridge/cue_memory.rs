@@ -182,6 +182,11 @@ pub fn set_native_cue_point(
     Err("Native Cue point editing requires Windows BEYOND".into())
 }
 
+#[cfg(not(windows))]
+pub fn save_native_workspace() -> Result<(String, u64), String> {
+    Err("BEYOND native Workspace save requires Windows".into())
+}
+
 #[cfg(windows)]
 mod windows {
     use super::{
@@ -190,8 +195,13 @@ mod windows {
     };
     use std::{
         ffi::c_void,
+        fs,
         mem,
+        path::PathBuf,
+        process::Command,
         sync::{Mutex, OnceLock},
+        thread,
+        time::{Duration, Instant},
     };
 
     #[repr(C)]
@@ -410,6 +420,127 @@ mod windows {
         Ok(pointer)
     }
 
+    fn agent_command(exe: &PathBuf, args: &[&str]) -> Result<String, String> {
+        let output = Command::new(exe).args(args).output()
+            .map_err(|e| format!("BEYOND UI Automation command failed: {e}"))?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !output.status.success() || !stdout.contains("\"ok\":true") {
+            return Err(format!(
+                "BEYOND UI Automation error: {} {}",
+                stdout.trim(),
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(stdout)
+    }
+
+    fn json_str_after(haystack: &str, start: usize, key: &str) -> Option<String> {
+        let marker = format!("\"{key}\":\"");
+        let start = haystack.get(start..)?.find(&marker)? + start + marker.len();
+        let end = haystack.get(start..)?.find('"')? + start;
+        Some(haystack[start..end].to_owned())
+    }
+
+    pub fn save_native_workspace() -> Result<(String, u64), String> {
+        let pid = beyond_pid()?;
+        let h = unsafe { OpenProcess(0x0410, 0, pid) };
+        if h.is_null() { return Err("BEYOND process memory unavailable".into()); }
+        let process = Process(h);
+        let root = workspace(&process, pid)?;
+        let path = unicode_field(&process, root + 0x8d6);
+        let workspace_dir = PathBuf::from(&path).parent()
+            .ok_or("BEYOND Workspace directory unavailable")?.to_path_buf();
+        // BEYOND 5.5 can reset the in-memory path to NewWorkspaceFile
+        // after saving, even though File -> Save updates the existing file.
+        // Observe actual *.BeyondWorkspace disk changes, not this field.
+        let mut previous = std::collections::HashMap::new();
+        let files = fs::read_dir(&workspace_dir)
+            .map_err(|e| format!("Cannot open BEYOND Workspace directory: {e}"))?;
+        for entry in files.flatten() {
+            let pathname = entry.path();
+            if !pathname.extension().is_some_and(|x|
+                x.to_string_lossy().eq_ignore_ascii_case("BeyondWorkspace")) {
+                continue;
+            }
+            if let Ok(meta) = fs::metadata(&pathname) {
+                if let Ok(modified) = meta.modified() {
+                    previous.insert(pathname, (modified, meta.len()));
+                }
+            }
+        }
+
+        let appdata = std::env::var_os("APPDATA")
+            .ok_or("Windows APPDATA missing for BEYOND UI Automation")?;
+        let agent = PathBuf::from(appdata)
+            .join("npm/node_modules/agent-desktop/bin/agent-desktop-win32-x64.exe");
+        if !agent.is_file() {
+            return Err("Existing Windows Agent Desktop CLI not found".into());
+        }
+
+        let windows = agent_command(&agent, &["list-windows"])?;
+        let data: serde_json::Value = serde_json::from_str(&windows)
+            .map_err(|e| format!("Cannot read Windows window list: {e}"))?;
+        let found = data["data"].as_array()
+            .and_then(|list| list.iter().find(|w|
+                w["pid"].as_u64() == Some(u64::from(pid))
+                && w["app_name"].as_str() == Some("BEYOND.exe")
+                && w["id"].is_string()
+                && w["title"].as_str().unwrap_or("").contains("BEYOND")
+            ))
+            .ok_or("BEYOND main window is not available")?;
+        let id = found["id"].as_str().ok_or("BEYOND window id missing")?;
+        let win_x = found["bounds"]["x"].as_f64().ok_or("BEYOND window position unknown")?;
+        let win_y = found["bounds"]["y"].as_f64().ok_or("BEYOND window position unknown")?;
+
+        agent_command(&agent, &["focus-window", "--window-id", id, "--headed"])?;
+        let menu_xy = format!("{},{}", (win_x + 40.0) as i32, (win_y + 68.0) as i32);
+        agent_command(&agent, &["--headed", "mouse-click", "--xy", &menu_xy])?;
+        let snapshot = agent_command(&agent, &["snapshot", "--window-id", id, "--compact", "-i"])?;
+        // The Delphi popup menu's native automation ID 111 is BEYOND
+        // 5.5 Build 2030 File -> Save Workspace. Resolve the reference
+        // from each fresh snapshot; do not persist a session-specific ref.
+        let field = "\"native_id\":{\"kind\":\"automation_id\",\"value\":\"111\"}";
+        let offset = snapshot.find(field)
+            .ok_or("BEYOND native Save Workspace menu item not found")?;
+        let action_ref = json_str_after(&snapshot, offset + field.len(), "ref_id")
+            .ok_or("BEYOND Save Workspace control reference not found")?;
+        agent_command(&agent, &["click", &action_ref])?;
+
+        // Save is asynchronous in BEYOND. The UI click is not the result;
+        // require an actual disk update and a complete, settled file.
+        let start = Instant::now();
+        let mut settled: Option<(PathBuf, u64, Instant)> = None;
+        while start.elapsed() < Duration::from_secs(90) {
+            thread::sleep(Duration::from_millis(600));
+            let Ok(files) = fs::read_dir(&workspace_dir) else { continue };
+            for entry in files.flatten() {
+                let file = entry.path();
+                if !file.extension().is_some_and(|x|
+                    x.to_string_lossy().eq_ignore_ascii_case("BeyondWorkspace")) {
+                    continue;
+                }
+                let Ok(meta) = fs::metadata(&file) else { continue };
+                let Ok(modified) = meta.modified() else { continue };
+                let modified_file = match previous.get(&file) {
+                    Some((old_mtime, old_len)) =>
+                        modified > *old_mtime && meta.len() >= old_len / 2,
+                    None => meta.len() > 1024 * 1024,
+                };
+                if !modified_file { continue; }
+                if let Some((saved_path, saved_len, since)) = &settled {
+                    if saved_path == &file && *saved_len == meta.len() {
+                        if since.elapsed() >= Duration::from_secs(2) {
+                            return Ok((file.to_string_lossy().into_owned(), meta.len()));
+                        }
+                        continue;
+                    }
+                }
+                settled = Some((file, meta.len(), Instant::now()));
+            }
+        }
+        Err("BEYOND did not complete a Workspace file save on disk".into())
+    }
+
     pub fn set_native_cue_point(
         page: u32,
         slot: u32,
@@ -580,4 +711,4 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{read_native_raw_cue, set_native_cue_point};
+pub use windows::{read_native_raw_cue, save_native_workspace, set_native_cue_point};
