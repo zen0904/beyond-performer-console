@@ -605,12 +605,10 @@ impl Backend for BeyondBackend {
             Command::SetBlackout(on) => {
                 if *on {
                     self.send_osc("/beyond/general/BlackOut", vec![])?;
-                } else {
-                    return Err(SendError::Transport(
-                        "BEYOND BlackOut is a one-shot reset; it has no documented off command"
-                            .into(),
-                    ));
                 }
+                // Pangolin defines BlackOut as a one-shot system-wide stop/reset,
+                // not a latched boolean mode. Therefore false means "release the
+                // Studio button state" and intentionally sends no inverse command.
             }
             Command::SetOutputEnabled(on) => self.send_osc(
                 if *on {
@@ -1066,6 +1064,28 @@ mod tests {
             })
             .unwrap_err();
         assert!(matches!(error, SendError::Transport(_)));
+    }
+
+    #[test]
+    fn blackout_false_is_a_noop_because_beyond_blackout_is_one_shot() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_millis(100)))
+            .unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend.send(&Command::SetBlackout(false)).unwrap();
+
+        let mut buf = [0u8; 64];
+        assert!(rx.recv_from(&mut buf).is_err());
+
+        backend.send(&Command::SetBlackout(true)).unwrap();
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        let msg = decode_message(&buf[..n]).unwrap();
+        assert_eq!(msg.address, "/beyond/general/BlackOut");
     }
 
     #[test]
