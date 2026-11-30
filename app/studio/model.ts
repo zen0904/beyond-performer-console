@@ -40,6 +40,7 @@ export type Cue = {
   mode: "toggle" | "flash" | "restart";
   transition: number; // s
   nativeCueType?: number; // original BEYOND CueType code, read-only
+  nativeThumbnail?: string; // BEYOND's own PNG export, not a locally drawn placeholder
   nativeAnimationSpeed?: number; // original BEYOND Cue live-control speed, percent
   nativeBrightness?: number; // original BEYOND Cue grid brightness in 0..100
   fadeIn: number; // s

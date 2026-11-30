@@ -209,6 +209,8 @@ button.st.out.on{background:var(--red);border-color:var(--red);color:#fff;box-sh
 /* cue grid */
 .cuegrid-wrap,.qfx{display:flex;flex-direction:column;gap:6px;background:var(--panel);border-radius:var(--r);padding:6px;min-height:0;height:100%}
 .cue-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cue-head .seg.pages{flex:1 1 100%;max-width:100%;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain}
+.cue-head .seg.pages>.btn{flex:0 0 auto}
 .cue-head>.btn.danger{margin-left:auto;background:var(--red-bg)}
 .cuegrid,.qfx-grid{flex:1;display:grid;gap:4px;grid-auto-rows:minmax(0,1fr);min-height:0;overflow:auto}
 .qfx-grid{grid-template-columns:repeat(8,1fr)}
@@ -217,6 +219,7 @@ button.st.out.on{background:var(--red);border-color:var(--red);color:#fff;box-sh
 .cue.used:hover{box-shadow:inset 0 0 0 1px var(--line2)}
 .cue .cnum{position:absolute;left:6px;top:4px;font-size:.66em;color:var(--faint);font-weight:600;z-index:1}
 .cue .thumb{flex:1;min-height:0;width:100%;padding:8% 18% 4%}
+.cue .native-cue-thumb{object-fit:contain;padding:4px 7px 2px}
 .cue .cname{display:flex;align-items:center;gap:6px;color:var(--txt);font-size:.76em;font-weight:600;padding:4px 7px 5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cue.used .cname::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--cue)}
 .cue.running{box-shadow:inset 0 0 0 2px var(--run);background:#06120c}

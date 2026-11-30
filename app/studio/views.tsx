@@ -178,14 +178,15 @@ function Thumb({ kind, color }: { kind: ShapeKind; color: string }) {
 }
 
 type CueMode = "go" | "store" | "update" | "rename" | "delete" | "move" | "copy" | "edit";
-export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; rows?: number }) {
+export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: number; rows?: number }) {
   const [mode, setMode] = useState<CueMode>("go");
   const [pick, setPick] = useState<number | null>(null);
   const [rename, setRename] = useState<number | null>(null);
   const [trig, setTrig] = useState<"toggle" | "flash" | "restart">("toggle");
   const [editing, setEditing] = useState<number | null>(null);
   const page = s.workspace.page;
-  const cues = s.cues.filter((c) => c.page === page).slice(0, cols * rows);
+  const pageCues = s.cues.filter((c) => c.page === page);
+  const cues = be.name === "Windows / BEYOND native" ? pageCues : pageCues.slice(0, cols * rows);
   const down = (c: Cue) => {
     if (mode === "go") {
       if (trig === "flash") send({ t: "playCue", page, slot: c.slot, how: "flashOn" });
@@ -225,6 +226,8 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
             <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{cap1(m)}</Btn>
           ))}
         </div>
+        {be.name === "Windows / BEYOND native" &&
+          <Btn onClick={() => send({ t: "refreshCueThumbnails", page })}>Sync native PNG</Btn>}
         <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>Stop All</Btn>
       </div>
       {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
@@ -232,12 +235,16 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
         {cues.map((c) => {
           const focused = s.focusedCue === cueKey(c);
           return (
-            <button key={c.slot} className={`cue ${c.name ? "used" : "empty"} ${c.running ? "running" : ""} ${focused ? "focused" : ""} ${pick === c.slot ? "picked" : ""}`}
+            <button key={c.slot} className={`cue ${c.name || c.nativeThumbnail ? "used" : "empty"} ${c.running ? "running" : ""} ${focused ? "focused" : ""} ${pick === c.slot ? "picked" : ""}`}
               style={{ "--cue": c.color || "#444" } as React.CSSProperties}
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); down(c); }}
               onPointerUp={() => up(c)} onPointerCancel={() => up(c)} onContextMenu={(e) => e.preventDefault()}>
               <span className="cnum">{c.slot}</span>
-              {c.name && (c.nativeCueType !== undefined ? <span className="muted" title="Native BEYOND CueType; preview not available">Type {c.nativeCueType}</span> : <Thumb kind={c.shape} color={c.color} />)}
+              {c.nativeThumbnail ? <img className="thumb native-cue-thumb" src={c.nativeThumbnail}
+                alt={c.name || "BEYOND Cue " + c.slot} /> :
+                c.name && (c.nativeCueType !== undefined
+                  ? <span className="muted" title="Native BEYOND CueType; image not loaded">Type {c.nativeCueType}</span>
+                  : <Thumb kind={c.shape} color={c.color} />)}
               <span className="cname">{c.name}</span>
             </button>
           );

@@ -82,6 +82,54 @@ export class LiveBackend implements Backend {
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
   private cuePages = new Set<number>();
+
+  private ensureCuePage(page: number, slots = 40) {
+    const base = this.state.cues[0];
+    if (!base) return;
+    const existing = new Set(this.state.cues.filter((c) => c.page === page).map((c) => c.slot));
+    const extra = Array.from({ length: slots }, (_, slot) => slot + 1)
+      .filter((slot) => !existing.has(slot))
+      .map((slot) => ({
+        ...base, page, slot, name: "", color: "", running: false,
+        content: {}, nativeThumbnail: undefined, nativeCueType: undefined,
+        nativeBrightness: undefined, nativeAnimationSpeed: undefined,
+      }));
+    if (extra.length) this.emit({ ...this.state, cues: [...this.state.cues, ...extra] });
+  }
+
+  private async syncNativeThumbnails(page: number, refresh: boolean) {
+    this.ensureCuePage(page);
+    const result = await this.request("queryNativeCueThumbnails",
+      { page, refresh }, "nativeCueThumbnails");
+    const raw = Array.isArray(result.thumbnails) ? result.thumbnails : [];
+    const images = new Map<number, string>();
+    for (const item of raw) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as { slot?: unknown; pngBase64?: unknown };
+      if (typeof obj.slot === "number" && typeof obj.pngBase64 === "string") {
+        images.set(obj.slot, "data:image/png;base64," + obj.pngBase64);
+      }
+    }
+    const total = Number(result.pageCount ?? 0);
+    const maxSlot = Math.max(40, ...images.keys());
+    this.ensureCuePage(page, maxSlot);
+    if (maxSlot > 40) {
+      for (let slot = 41; slot <= maxSlot; slot++) {
+        void this.request("queryCue", { page, slot, kind: "empty" }).catch(() => {});
+      }
+    }
+    const state = this.state;
+    const count = Math.max(state.workspace.pages.length, total);
+    const pages = Array.from({ length: count }, (_, i) => state.workspace.pages[i] ?? "Page " + (i + 1));
+    this.emit({
+      ...state,
+      workspace: { ...state.workspace, pages },
+      cues: state.cues.map((c) => c.page === page
+        ? { ...c, nativeThumbnail: images.get(c.slot) }
+        : c),
+    });
+    this.log("BEYOND native PNG thumbnails: page " + page + ", " + images.size + " cues");
+  }
   private showsDirectory = "";
   private nativeWorkspacesDirectory = "";
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -221,6 +269,8 @@ export class LiveBackend implements Backend {
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
     void this.queryLaserEnabled();
     this.loadCuePage(1);
+    void this.syncNativeThumbnails(1, false).catch((e: Error) =>
+      this.log("BEYOND native PNGs: " + e.message));
     void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
     void this.refreshNativeWorkspaces().catch((e: Error) => this.log("BEYOND workspaces: " + e.message));
   }
@@ -388,8 +438,12 @@ export class LiveBackend implements Backend {
       presets: p.presets ?? this.state.presets,
       cues: p.cues?.map((cue) => {
         const old = this.state.cues.find((c) => c.page === cue.page && c.slot === cue.slot);
-        return old ? { ...cue, nativeCueType: old.nativeCueType, nativeBrightness: old.nativeBrightness, nativeAnimationSpeed: old.nativeAnimationSpeed } : cue;
-      }) ?? this.state.cues,
+        return old ? { ...cue, nativeCueType: old.nativeCueType,
+          nativeBrightness: old.nativeBrightness,
+          nativeAnimationSpeed: old.nativeAnimationSpeed,
+          nativeThumbnail: old.nativeThumbnail } : cue;
+      }).concat(this.state.cues.filter((old) =>
+        !p.cues!.some((cue) => cue.page === old.page && cue.slot === old.slot))) ?? this.state.cues,
       selection: p.selection ?? this.state.selection,
       touched: p.touched ?? this.state.touched,
       cueMode: p.cueMode ?? this.state.cueMode,
@@ -666,8 +720,14 @@ export class LiveBackend implements Backend {
       case "setCueMode": await c("setCueMode", cmd.mode === "single" ? "one" : "multi"); break;
       case "setPage":
         await c("setPage", cmd.page);
+        this.ensureCuePage(cmd.page);
         this.loadCuePage(cmd.page);
+        void this.syncNativeThumbnails(cmd.page, false).catch((e: Error) =>
+          this.log("BEYOND native PNGs: " + e.message));
         break;
+      case "refreshCueThumbnails":
+        await this.syncNativeThumbnails(cmd.page, true);
+        return;
       case "setZoneGeometry": await c("setZoneGeometry", { zone: cmd.zone, key: cmd.key, value: cmd.value }); break;
       case "setZoneMesh": {
         const z = this.state.zones.find((x) => x.id === cmd.zone);

@@ -34,6 +34,7 @@ export type Command =
   | { t: "redo" }
   | { t: "setCue"; page: number; slot: number; patch: Partial<Cue> }
   | { t: "setZoneBam"; zone: number; cells: number[] }
+  | { t: "refreshCueThumbnails"; page: number }
   | { t: "setZoneRouting"; zone: number; projectorIds: number[] }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
@@ -274,7 +275,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "resetLive":
       return { ...s, lasers: mapL(c.ids, (l) => ({ ...l, pos: { ...LIVE_DEFAULT.pos }, size: { ...LIVE_DEFAULT.size }, rotation: LIVE_DEFAULT.rotation })) };
     case "setZoneRouting": return { ...s, zones: s.zones.map((z) => (z.id === c.zone ? { ...z, projectorIds: [...new Set(c.projectorIds)] } : z)) };
-    case "queryZoneDistribution": case "setZoneDistribution": return s;
+    case "queryZoneDistribution": case "setZoneDistribution": case "refreshCueThumbnails": return s;
     case "setLaserZones": return { ...s, lasers: s.lasers.map((l) => (l.id === c.laser ? { ...l, zoneIds: [...new Set(c.zoneIds)] } : l)) };
     case "setProjector": return { ...s, projectors: s.projectors.map((p) => (p.id === c.id ? { ...p, ...c.patch } : p)) };
     case "setSafety": {
