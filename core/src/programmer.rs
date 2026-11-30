@@ -74,6 +74,16 @@ pub enum PoolKind {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct Group {
+    pub id: String,
+    pub name: String,
+    pub members: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builtin: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Preset {
     pub id: u32,
     pub name: String,
@@ -150,6 +160,8 @@ pub enum CueMode {
 pub struct ProgrammerState {
     pub lasers: Vec<Laser>,
     #[serde(default)]
+    pub groups: Vec<Group>,
+    #[serde(default)]
     pub presets: Vec<Preset>,
     #[serde(default)]
     pub cues: Vec<Cue>,
@@ -198,6 +210,10 @@ pub enum PlayHow {
 pub enum ProgrammerCommand {
     SelectLasers {
         ids: Vec<u32>,
+    },
+    SaveGroup {
+        name: String,
+        members: Vec<u32>,
     },
     SetPosition {
         ids: Vec<u32>,
@@ -345,6 +361,19 @@ impl ProgrammerEngine {
         match command {
             ProgrammerCommand::SelectLasers { ids } => {
                 self.state.selection = unique(ids);
+            }
+            ProgrammerCommand::SaveGroup { name, members } => {
+                let members = unique(members);
+                if members.is_empty() {
+                    return;
+                }
+                let id = next_group_id(&self.state.groups);
+                self.state.groups.push(Group {
+                    id,
+                    name: name.clone(),
+                    members,
+                    builtin: None,
+                });
             }
             ProgrammerCommand::SetPosition { ids, pos } => {
                 for laser in selected_mut(&mut self.state.lasers, ids) {
@@ -724,6 +753,7 @@ fn undoable(command: &ProgrammerCommand) -> bool {
     matches!(
         command,
         ProgrammerCommand::SelectLasers { .. }
+            | ProgrammerCommand::SaveGroup { .. }
             | ProgrammerCommand::SetPosition { .. }
             | ProgrammerCommand::SetAttr { .. }
             | ProgrammerCommand::SetLaserZones { .. }
@@ -735,6 +765,17 @@ fn undoable(command: &ProgrammerCommand) -> bool {
             | ProgrammerCommand::CueOp { .. }
             | ProgrammerCommand::SetCue { .. }
     )
+}
+
+fn next_group_id(groups: &[Group]) -> String {
+    let mut n = 1u32;
+    loop {
+        let candidate = format!("g{n}");
+        if !groups.iter().any(|group| group.id == candidate) {
+            return candidate;
+        }
+        n = n.saturating_add(1);
+    }
 }
 
 fn cue_key(page: u32, slot: u32) -> String {
@@ -1115,6 +1156,39 @@ mod tests {
             result.laser_changes[0].patch.zone_ids.as_deref(),
             Some(&[3, 1][..])
         );
+    }
+
+    #[test]
+    fn save_group_matches_cloud_command_and_uses_stable_id() {
+        let mut e = engine();
+        e.state.groups = vec![
+            Group {
+                id: "all".into(),
+                name: "ALL".into(),
+                members: vec![1, 2],
+                builtin: Some(true),
+            },
+            Group {
+                id: "g1".into(),
+                name: "Existing".into(),
+                members: vec![2],
+                builtin: None,
+            },
+        ];
+
+        let cmd: ProgrammerCommand =
+            serde_json::from_str(r#"{"t":"saveGroup","name":"Pair","members":[2,1,2]}"#).unwrap();
+        e.apply(&cmd);
+
+        let group = e.state.groups.last().unwrap();
+        assert_eq!(group.id, "g2");
+        assert_eq!(group.name, "Pair");
+        assert_eq!(group.members, vec![2, 1]);
+
+        e.apply(&ProgrammerCommand::Undo);
+        assert_eq!(e.state.groups.len(), 2);
+        e.apply(&ProgrammerCommand::Redo);
+        assert_eq!(e.state.groups.last().unwrap().id, "g2");
     }
 
     #[test]
