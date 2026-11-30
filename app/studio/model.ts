@@ -167,6 +167,7 @@ export type Workspace = {
   autosave: string;
   recent: string[];
   nativeWorkspaces?: string[]; // BEYOND's real .BeyondWorkspace files, not Studio .zenlaser
+  activeNativePath?: string; // file loaded in BEYOND, returned by MoboLaser
   page: number;
   pages: string[];
 };

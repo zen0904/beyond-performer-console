@@ -44,12 +44,22 @@ pub struct NativeCueInfo {
     pub empty: bool,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCuePlayer {
+    pub page: u32,
+    pub slot: u32,
+}
+
 #[derive(Debug)]
 pub struct LiveCuePage {
     pub page_count: u32,
     pub pages: Vec<String>,
     pub cues: Vec<NativeCueInfo>,
     pub thumbnails: Vec<NativeCueImage>,
+    pub cue_mode: Option<String>,
+    pub active_workspace_path: Option<String>,
+    pub active_players: Option<Vec<NativeCuePlayer>>,
 }
 
 fn request(
@@ -95,6 +105,9 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
     let page_index = page - 1;
     request(ws, json!({"Cmd":"wsinfo"}))?;
     request(ws, json!({"Cmd":"pageinfo","index":page_index}))?;
+    request(ws, json!({"Cmd":"grid1mode"}))?;
+    request(ws, json!({"Cmd":"appstatus"}))?;
+    request(ws, json!({"Cmd":"cueplayers"}))?;
 
     let started = Instant::now();
     let mut pages: Option<Vec<String>> = None;
@@ -102,6 +115,9 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
     let mut expected = 0usize;
     let mut images = std::collections::BTreeMap::<u32, NativeCueImage>::new();
     let mut requested = false;
+    let mut cue_mode: Option<String> = None;
+    let mut active_workspace_path: Option<String> = None;
+    let mut active_players: Option<Vec<NativeCuePlayer>> = None;
     while started.elapsed() < Duration::from_secs(6) {
         match ws.read() {
             Ok(Message::Text(raw)) => {
@@ -113,6 +129,36 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
                         "BEYOND native Cue: {}",
                         packet["text"].as_str().unwrap_or("unknown error")
                     ));
+                }
+                if packet["topic"] == "cueplayers" {
+                    if let Some(entries) = packet["active"].as_array() {
+                        active_players = Some(
+                            entries
+                                .iter()
+                                .filter_map(|player| {
+                                    Some(NativeCuePlayer {
+                                        page: player["page"].as_u64()? as u32 + 1,
+                                        slot: player["cue"].as_u64()? as u32 + 1,
+                                    })
+                                })
+                                .collect(),
+                        );
+                    }
+                    continue;
+                }
+                if packet["topic"] == "status" {
+                    active_workspace_path = packet["app"]["wsfile"].as_str().map(str::to_owned);
+                    continue;
+                }
+                if packet["topic"] == "grid1mode" {
+                    // Verified on BEYOND 5.5: cueRule 0 = One Cue,
+                    // cueRule 2 = Multi Cue. Other rules remain untouched.
+                    cue_mode = match packet["state"]["cueRule"].as_u64() {
+                        Some(0) => Some("single".to_owned()),
+                        Some(2) => Some("multi".to_owned()),
+                        _ => None,
+                    };
+                    continue;
                 }
                 if packet["topic"] != "cmd" {
                     continue;
@@ -200,7 +246,14 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
                 ) => {}
             Err(e) => return Err(format!("BEYOND MoboLaser Cue stream: {e}")),
         }
-        if pages.is_some() && cues.is_some() && requested && images.len() == expected {
+        if pages.is_some()
+            && cues.is_some()
+            && requested
+            && images.len() == expected
+            && cue_mode.is_some()
+            && active_workspace_path.is_some()
+            && active_players.is_some()
+        {
             break;
         }
     }
@@ -218,5 +271,8 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
         pages,
         cues,
         thumbnails: images.into_values().collect(),
+        cue_mode,
+        active_workspace_path,
+        active_players,
     })
 }

@@ -131,19 +131,36 @@ export class LiveBackend implements Backend {
     const count = Math.max(state.workspace.pages.length, Number(result.pageCount ?? 0));
     const pages = Array.from({ length: count }, (_, i) =>
       nativePages[i] ?? state.workspace.pages[i] ?? "Page " + (i + 1));
-    let changed = pages.length !== state.workspace.pages.length
+    const nativeMode = result.cueMode === "single" || result.cueMode === "multi"
+      ? result.cueMode : state.cueMode;
+    const activeNativePath = typeof result.activeWorkspacePath === "string"
+      ? result.activeWorkspacePath : state.workspace.activeNativePath;
+    let changed = activeNativePath !== state.workspace.activeNativePath
+      || nativeMode !== state.cueMode
+      || pages.length !== state.workspace.pages.length
       || pages.some((name, i) => name !== state.workspace.pages[i]);
+    const nativePlayers = Array.isArray(result.activePlayers) ? result.activePlayers : null;
+    const playing = nativePlayers && new Set(nativePlayers
+      .filter((p): p is { page: number; slot: number } =>
+        p != null && typeof p.page === "number" && typeof p.slot === "number")
+      .map((p) => p.page + ":" + p.slot));
     const cues = state.cues.map((cue) => {
-      if (cue.page !== page) return cue;
+      const running = playing ? playing.has(cue.page + ":" + cue.slot) : cue.running;
+      if (cue.page !== page) {
+        if (running !== cue.running) changed = true;
+        return running === cue.running ? cue : { ...cue, running };
+      }
       const meta = cueInfo.get(cue.slot);
       const name = meta ? (meta.empty ? "" : meta.name) : cue.name;
       const nativeThumbnail = images.get(cue.slot);
-      if (name === cue.name && nativeThumbnail === cue.nativeThumbnail) return cue;
+      if (name === cue.name && nativeThumbnail === cue.nativeThumbnail
+        && running === cue.running) return cue;
       changed = true;
-      return { ...cue, name, nativeThumbnail };
+      return { ...cue, name, nativeThumbnail, running };
     });
     if (changed) {
-      this.emit({ ...state, workspace: { ...state.workspace, pages }, cues });
+      this.emit({ ...state, cueMode: nativeMode,
+        workspace: { ...state.workspace, pages, activeNativePath }, cues });
     }
   }
   private showsDirectory = "";

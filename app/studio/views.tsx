@@ -1028,11 +1028,14 @@ export function FilePage({ s, send, be }: P) {
         <div className="tool-title">Recent</div>
         {w.recent.map((r) => <button key={r} className="zone-row" onClick={() => send({ t: "openWorkspace", name: r })}><span>{r}</span></button>)}
         <div className="tool-title">BEYOND Workspaces · Native</div>
-        {(w.nativeWorkspaces ?? []).map((name) => (
-          <button key={name} className="zone-row" onClick={() => send({ t: "openNativeWorkspace", name })}>
-            <span>{name}</span><span className="muted">Open in BEYOND</span>
-          </button>
-        ))}
+        {w.activeNativePath && <div className="muted">Loaded in BEYOND: {w.activeNativePath}</div>}
+        {(w.nativeWorkspaces ?? []).map((name) => {
+          const active = w.activeNativePath?.replaceAll("\\", "/").split("/").pop() === name;
+          return <button key={name} className="zone-row"
+            onClick={() => send({ t: "openNativeWorkspace", name })}>
+            <span>{name}</span><span className="muted">{active ? "Active in BEYOND" : "Open in BEYOND"}</span>
+          </button>;
+        })}
         <div className="tool-title">Cue pages</div>
         <div className="routing">{w.pages.map((p, i) => <span key={p} className="tag">{i + 1} · {p}</span>)}</div>
       </div>

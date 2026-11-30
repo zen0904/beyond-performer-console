@@ -314,6 +314,9 @@ enum ServerPacket {
         pages: Vec<String>,
         cues: Vec<cue_mobo::NativeCueInfo>,
         thumbnails: Vec<cue_native::NativeCueImage>,
+        cue_mode: Option<String>,
+        active_workspace_path: Option<String>,
+        active_players: Option<Vec<cue_mobo::NativeCuePlayer>>,
     },
     FrameSent {
         protocol: &'static str,
@@ -1601,6 +1604,9 @@ fn handle_packet(
                     pages: live.pages,
                     cues: live.cues,
                     thumbnails: live.thumbnails,
+                    cue_mode: live.cue_mode,
+                    active_workspace_path: live.active_workspace_path,
+                    active_players: live.active_players,
                 }),
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
