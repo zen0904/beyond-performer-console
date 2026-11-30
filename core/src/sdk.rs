@@ -290,8 +290,13 @@ mod imp {
         }
 
         pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
+            if milliseconds < 0 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND timecode must be non-negative milliseconds".into(),
+                ));
+            }
             let f: SetIntFn = self.symbol(b"ldbSetTimeCode\0", "ldbSetTimeCode")?;
-            if unsafe { f(milliseconds) } < 0 {
+            if unsafe { f(milliseconds) } != milliseconds {
                 return Err(SdkError::CallFailed("ldbSetTimeCode"));
             }
             Ok(())
@@ -304,6 +309,11 @@ mod imp {
             data2: u8,
             device_index: u8,
         ) -> Result<i32, SdkError> {
+            if device_index > 3 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND MIDI device pair index must be 0..=3".into(),
+                ));
+            }
             let f: MidiFn = self.symbol(b"ldbSetMidiIn\0", "ldbSetMidiIn")?;
             let result = unsafe { f(command, data1, data2, device_index) };
             if result < 0 {
@@ -319,6 +329,11 @@ mod imp {
             data2: u8,
             device_index: u8,
         ) -> Result<i32, SdkError> {
+            if device_index > 3 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND MIDI device pair index must be 0..=3".into(),
+                ));
+            }
             let f: MidiFn = self.symbol(b"ldbSetMidiOut\0", "ldbSetMidiOut")?;
             let result = unsafe { f(command, data1, data2, device_index) };
             if result < 0 {

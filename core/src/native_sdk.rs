@@ -88,9 +88,17 @@ fn dmx_message(universe_index: u32, data: &[u8; 512]) -> Result<Vec<u8>, SdkErro
 }
 
 fn channels_message(channels: &[f32]) -> Result<Vec<u8>, SdkError> {
-    if channels.len() > 255 {
+    if channels.is_empty() || channels.len() > 255 {
         return Err(SdkError::InvalidArgument(
-            "BEYOND SDK accepts at most 255 channels".into(),
+            "BEYOND SDK channel count must be 1..=255".into(),
+        ));
+    }
+    if channels
+        .iter()
+        .any(|value| !value.is_finite() || (*value != -1.0 && !(0.0..=1.0).contains(value)))
+    {
+        return Err(SdkError::InvalidArgument(
+            "BEYOND SDK channel values must be -1 (ignore) or 0..=1".into(),
         ));
     }
     let mut msg = core_message(0, None)?;
@@ -270,9 +278,13 @@ mod imp {
         }
 
         pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
-            let value =
-                self.send_core_params(WM_SETTIMECODE_OFFSET, milliseconds as isize as usize, 1)?;
-            if value < 0 {
+            if milliseconds < 0 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND timecode must be non-negative milliseconds".into(),
+                ));
+            }
+            let value = self.send_core_params(WM_SETTIMECODE_OFFSET, milliseconds as usize, 1)?;
+            if value != milliseconds as isize {
                 Err(SdkError::CallFailed("WM_SETTIMECODE"))
             } else {
                 Ok(())
@@ -286,11 +298,16 @@ mod imp {
             data2: u8,
             device_index: u8,
         ) -> Result<(), SdkError> {
+            if device_index > 3 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND MIDI device pair index must be 0..=3".into(),
+                ));
+            }
             let packed = ((device_index as usize) << 24)
                 | ((command as usize) << 16)
                 | ((data1 as usize) << 8)
                 | data2 as usize;
-            self.core_action(WM_MIDI_IN_OFFSET, packed, "WM_MIDI_IN")
+            self.core_window_action(WM_MIDI_IN_OFFSET, packed, "WM_MIDI_IN")
         }
 
         pub fn set_midi_out(
@@ -300,11 +317,16 @@ mod imp {
             data2: u8,
             device_index: u8,
         ) -> Result<(), SdkError> {
+            if device_index > 3 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND MIDI device pair index must be 0..=3".into(),
+                ));
+            }
             let packed = ((device_index as usize) << 24)
                 | ((command as usize) << 16)
                 | ((data1 as usize) << 8)
                 | data2 as usize;
-            self.core_action(WM_MIDI_OUT_OFFSET, packed, "WM_MIDI_OUT")
+            self.core_window_action(WM_MIDI_OUT_OFFSET, packed, "WM_MIDI_OUT")
         }
 
         pub fn set_dmx(&self, universe_index: u32, data: &[u8; 512]) -> Result<(), SdkError> {
@@ -318,11 +340,11 @@ mod imp {
         }
 
         pub fn timeline_play(&self) -> Result<(), SdkError> {
-            self.core_action(WM_TL_PLAY_OFFSET, 0, "WM_TL_PLAY")
+            self.core_window_action(WM_TL_PLAY_OFFSET, 0, "WM_TL_PLAY")
         }
 
         pub fn timeline_stop(&self) -> Result<(), SdkError> {
-            self.core_action(WM_TL_STOP_OFFSET, 0, "WM_TL_STOP")
+            self.core_window_action(WM_TL_STOP_OFFSET, 0, "WM_TL_STOP")
         }
 
         pub fn timeline_position_ms(&self) -> Result<i32, SdkError> {
@@ -334,11 +356,12 @@ mod imp {
         }
 
         pub fn set_timeline_position_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
-            self.core_action(
-                WM_TL_SET_POS_OFFSET,
-                milliseconds as isize as usize,
-                "WM_TL_SET_POS",
-            )
+            if milliseconds < 0 {
+                return Err(SdkError::InvalidArgument(
+                    "timeline position must be non-negative milliseconds".into(),
+                ));
+            }
+            self.core_window_action(WM_TL_SET_POS_OFFSET, milliseconds as usize, "WM_TL_SET_POS")
         }
 
         pub fn timeline_online(&self) -> Result<bool, SdkError> {
@@ -346,7 +369,7 @@ mod imp {
         }
 
         pub fn set_timeline_online(&self, enabled: bool) -> Result<(), SdkError> {
-            self.core_action(
+            self.core_window_action(
                 WM_TL_SET_ONLINE_OFFSET,
                 usize::from(enabled),
                 "WM_TL_SET_ONLINE",
@@ -397,6 +420,20 @@ mod imp {
         ) -> Result<(), SdkError> {
             let result = self.send_core(offset, wparam)?;
             if result <= 0 {
+                Err(SdkError::CallFailed(label))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn core_window_action(
+            &self,
+            offset: u32,
+            wparam: usize,
+            label: &'static str,
+        ) -> Result<(), SdkError> {
+            let result = self.send_core(offset, wparam)?;
+            if result < 0 {
                 Err(SdkError::CallFailed(label))
             } else {
                 Ok(())
@@ -492,8 +529,13 @@ mod tests {
         assert_eq!(msg[24], 255);
         assert_eq!(msg[24 + 511], 127);
 
-        let channels = channels_message(&[0.25, 0.5]).unwrap();
+        let channels = channels_message(&[0.25, 0.5, -1.0]).unwrap();
         assert_eq!(&channels[24..28], &0.25f32.to_le_bytes());
         assert_eq!(&channels[28..32], &0.5f32.to_le_bytes());
+        assert_eq!(&channels[32..36], &(-1.0f32).to_le_bytes());
+        assert!(channels_message(&[]).is_err());
+        assert!(channels_message(&[1.01]).is_err());
+        assert!(channels_message(&[-0.5]).is_err());
+        assert!(channels_message(&[f32::NAN]).is_err());
     }
 }
