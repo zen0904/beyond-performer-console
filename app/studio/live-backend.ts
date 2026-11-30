@@ -1,0 +1,343 @@
+"use client";
+
+import { CAPS, reduce, type Backend, type Command, type Feature } from "./backend";
+import { initialState, type Capability, type StudioState } from "./model";
+
+type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
+type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void };
+const PROTOCOL = "beyond-studio/v1";
+const CAPS_LIVE: Record<Feature, Capability> = {
+  ...CAPS.BeyondPangoScript,
+  projector: "writeOnly",
+  colorCalibration: "writeOnly",
+  shapeEditor: "unsupported",
+  fxEditor: "unsupported",
+  bam: "unsupported",
+  safety: "writeOnly",
+};
+const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage"]);
+
+function blankStudio(countP = 1, countZ = 1): StudioState {
+  const s = initialState();
+  const lasers = Array.from({ length: Math.max(countZ, 1) }, (_, i) => ({
+    ...s.lasers[i % s.lasers.length], id: i + 1, name: "Laser " + (i + 1),
+    zoneIds: [i + 1], pos: { x: 0, y: 0 }, size: { x: 0.6, y: 0.6 },
+    color: { r: 1, g: 1, b: 1, a: 1 },
+  }));
+  return {
+    ...s,
+    connected: false,
+    lasers, selection: [], touched: {},
+    groups: [{ id: "all", name: "ALL", builtin: true, members: lasers.map((l) => l.id) }],
+    presets: [],
+    activePresets: { position: null, color: null, shape: null, fx: null, zone: null, output: null },
+    cues: s.cues.map((c) => ({ ...c, name: "", color: "", running: false, content: {} })),
+    shapes: [], fx: [],
+    quickfx: s.quickfx.map((q) => ({ ...q, name: "", used: false, playing: false })),
+    zones: Array.from({ length: Math.max(countZ, 1) }, (_, i) => ({
+      ...s.zones[i % s.zones.length], id: i + 1, name: "Zone " + (i + 1),
+      projectorIds: [], routing: "",
+      mesh: { ...s.zones[0].mesh },
+      bam: { cols: 8, rows: 6, cells: Array<number>(48).fill(1) },
+    })),
+    projectors: Array.from({ length: Math.max(countP, 1) }, (_, i) => ({
+      ...s.projectors[i % s.projectors.length], id: i + 1, name: "Projector " + (i + 1),
+      serial: "", online: false, enabled: false, scanRate: 0,
+      colorLevels: { r: 1, g: 1, b: 1 },
+      colorShift: { r: 0, g: 0, b: 0 },
+    })),
+    master: { ...s.master, brightness: 1 },
+    safety: { ...s.safety, outputEnabled: false, blackout: false, masks: [], audienceScanning: false },
+    timeline: { ...s.timeline, clips: [], tracks: [], markers: [], playing: false, playhead: 0 },
+    workspace: {
+      ...s.workspace, name: "BEYOND Live", path: "", recent: [], page: 1,
+      pages: ["Page 1", "Page 2", "Page 3", "Page 4"], dirty: false,
+    },
+    log: [],
+  };
+}
+
+function bridgeUrl() {
+  const url = new URLSearchParams(window.location.search).get("bridge");
+  if (url) return url;
+  const ip = window.location.hostname.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
+  return "ws://" + ip + ":8766/ws";
+}
+
+export class LiveBackend implements Backend {
+  readonly name = "Windows / BEYOND native";
+  readonly capabilities = CAPS_LIVE;
+  private state: StudioState = blankStudio();
+  private subs = new Set<(s: StudioState) => void>();
+  private socket: WebSocket | null = null;
+  private seq = 0;
+  private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  private pending = new Map<string, Pending>();
+  private projectorQueries = new Map<string, number>();
+  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" }>();
+  private masterQueries = new Set<string>();
+  private cuePages = new Set<number>();
+  private queue: Promise<void> = Promise.resolve();
+  private ready = false;
+
+  constructor() { if (typeof window !== "undefined") this.connect(); }
+  snapshot(): StudioState { return this.state; }
+  subscribe(fn: (s: StudioState) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
+  private emit(s: StudioState) { this.state = s; this.subs.forEach((f) => f(s)); }
+  private log(message: string) {
+    this.emit({ ...this.state, log: [new Date().toLocaleTimeString() + " " + message, ...this.state.log].slice(0, 45) });
+  }
+  private connect() {
+    const socket = new WebSocket(bridgeUrl());
+    this.socket = socket;
+    socket.onmessage = (ev) => {
+      let p: Packet;
+      try { p = JSON.parse(ev.data as string) as Packet; } catch { return; }
+      if (p.type === "feedback") { this.onFeedback(p); return; }
+      if (p.requestId && this.pending.has(p.requestId)) {
+        const req = this.pending.get(p.requestId)!;
+        if (p.type === "error") { this.pending.delete(p.requestId); req.reject(new Error(p.error ?? "BEYOND error")); }
+        else if (p.type === req.kind) { this.pending.delete(p.requestId); req.resolve(p); }
+        return;
+      }
+      if (p.type === "hello") void this.initialize().catch((e: Error) => this.log("Bridge: " + e.message));
+    };
+    socket.onclose = () => {
+      this.ready = false;
+      this.emit({ ...this.state, connected: false });
+      for (const req of this.pending.values()) req.reject(new Error("Windows bridge disconnected"));
+      this.pending.clear();
+      this.projectorQueries.clear();
+      this.cueQueries.clear();
+      this.masterQueries.clear();
+      this.cuePages.clear();
+      setTimeout(() => { if (this.socket === socket) this.connect(); }, 1500);
+    };
+    socket.onerror = () => {};
+  }
+  private request(type: string, data: Record<string, unknown>, kind = "ack"): Promise<Packet> {
+    if (this.socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error("Windows bridge offline"));
+    const requestId = this.clientTag + "_" + (++this.seq);
+    if (type === "queryProjector") this.projectorQueries.set(requestId, Number(data.id));
+    if (type === "queryCue") {
+      this.cueQueries.set(requestId, {
+        page: Number(data.page), slot: Number(data.slot),
+        kind: data.kind as "empty" | "playing",
+      });
+    }
+    if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
+    return new Promise((resolve, reject) => {
+      this.pending.set(requestId, { kind, resolve, reject });
+      this.socket!.send(JSON.stringify({ protocol: PROTOCOL, type, requestId, ...data }));
+    });
+  }
+
+  private async initialize() {
+    const sdk = await this.request("sdkStatus", {}, "sdkStatus");
+    if (!sdk.loaded || !sdk.beyondReady) throw new Error("BEYOND SDK is not ready");
+    const countP = Number(sdk.projectorCount ?? 0);
+    const countZ = Number(sdk.zoneCount ?? 0);
+    if (!countP || !countZ) throw new Error("No native projectors / zones");
+    const base = blankStudio(countP, countZ);
+    this.emit({
+      ...base, connected: true,
+      timeline: {
+        ...base.timeline, playhead: Number(sdk.timelinePositionMs ?? 0) / 1000,
+        length: Number(sdk.timelineDurationMs ?? 0) / 1000,
+        playing: Boolean(sdk.timelinePlaying),
+      },
+      log: ["Native BEYOND connected, build " + String(sdk.beyondVersion)],
+    });
+    let programmer: Packet;
+    try { programmer = await this.request("programmerState", {}, "programmerState"); }
+    catch {
+      const state = this.state;
+      programmer = await this.request("loadProgrammer", {
+        state: {
+          lasers: state.lasers, groups: state.groups, presets: state.presets, cues: state.cues,
+          selection: state.selection, activePresets: state.activePresets, focusedCue: state.focusedCue,
+          cueMode: state.cueMode, touched: state.touched,
+        },
+      }, "programmerState");
+    }
+    this.programmerState(programmer);
+    this.ready = true;
+    for (let id = 1; id <= countP; id++) {
+      void this.request("queryProjector", { id }).catch((e: Error) => this.log("Projector " + id + " " + e.message));
+    }
+    void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
+    this.loadCuePage(1);
+  }
+
+  private loadCuePage(page: number) {
+    if (this.cuePages.has(page)) return;
+    this.cuePages.add(page);
+    for (let slot = 1; slot <= 40; slot++) {
+      void this.request("queryCue", { page, slot, kind: "empty" }).catch(() => {});
+    }
+  }
+
+  private programmerState(packet: Packet) {
+    const p = packet.state as Partial<StudioState> | undefined;
+    if (!p) return;
+    this.emit({
+      ...this.state,
+      lasers: p.lasers ?? this.state.lasers,
+      groups: p.groups ?? this.state.groups,
+      presets: p.presets ?? this.state.presets,
+      cues: p.cues ?? this.state.cues,
+      selection: p.selection ?? this.state.selection,
+      touched: p.touched ?? this.state.touched,
+      cueMode: p.cueMode ?? this.state.cueMode,
+      focusedCue: p.focusedCue ?? this.state.focusedCue,
+      activePresets: p.activePresets ?? this.state.activePresets,
+    });
+  }
+
+  private onFeedback(packet: Packet) {
+    const items = packet.items as Array<{ key: string; value: number }> | undefined;
+    if (!Array.isArray(items)) return;
+    let state = this.state;
+    for (const item of items) {
+      if (!Number.isFinite(item.value)) continue;
+      const prefix = "/beyond-studio/query/";
+      if (!item.key.startsWith(prefix)) continue;
+      const tail = item.key.slice(prefix.length);
+      const requestId = tail.split("/")[0];
+      if (!requestId.startsWith(this.clientTag + "_")) continue;
+      const projectorId = this.projectorQueries.get(requestId);
+      const field = tail.split("/").at(-1);
+      const v = item.value;
+      if (projectorId && tail.startsWith(requestId + "/projector/" + projectorId + "/")) {
+        const id = projectorId;
+        state = { ...state, projectors: state.projectors.map((p) => {
+          if (p.id !== id) return p;
+          switch (field) {
+            case "Connected": return { ...p, online: v > 0.5 };
+            case "Serial": return { ...p, serial: String(Math.round(v)) };
+            case "DefaultSampleRate": return { ...p, scanRate: v > 0 ? v : 0 };
+            case "SizeX": return { ...p, sizeX: v / 100 };
+            case "SizeY": return { ...p, sizeY: v / 100 };
+            case "PositionX": return { ...p, posX: v / 100 };
+            case "PositionY": return { ...p, posY: v / 100 };
+            case "SwapXY": return { ...p, swapXY: v > 0.5 };
+            case "InvertX": return { ...p, invX: v > 0.5 };
+            case "InvertY": return { ...p, invY: v > 0.5 };
+            case "MaxRed": return { ...p, colorLevels: { ...p.colorLevels, r: v / 100 } };
+            case "MaxGreen": return { ...p, colorLevels: { ...p.colorLevels, g: v / 100 } };
+            case "MaxBlue": return { ...p, colorLevels: { ...p.colorLevels, b: v / 100 } };
+            default: return p;
+          }
+        }) };
+      } else if (this.masterQueries.has(requestId)) {
+        this.masterQueries.delete(requestId);
+        state = { ...state, master: { ...state.master, brightness: v / 100 } };
+      } else if (this.cueQueries.has(requestId)) {
+        const query = this.cueQueries.get(requestId)!;
+        this.cueQueries.delete(requestId);
+        state = { ...state, cues: state.cues.map((cue) => {
+          if (cue.page !== query.page || cue.slot !== query.slot) return cue;
+          if (query.kind === "playing") return { ...cue, running: v > 0.5 };
+          return v < 0.5 ? { ...cue, name: cue.name || "Cue " + cue.slot, color: cue.color || "#3b7bff", shape: "point" } : cue;
+        }) };
+        if (query.kind === "empty" && v < 0.5) {
+          void this.request("queryCue", { page: query.page, slot: query.slot, kind: "playing" }).catch(() => {});
+        }
+      }
+    }
+    if (state !== this.state) this.emit(state);
+  }
+
+  send(cmd: Command): void {
+    if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
+      this.log("Offline: " + cmd.t);
+      return;
+    }
+    this.queue = this.queue.then(() => this.dispatch(cmd)).catch((e: Error) => this.log(cmd.t + ": " + e.message));
+  }
+  private async command(op: string, args?: unknown) {
+    await this.request("command", { command: args === undefined ? { op } : { op, args } });
+  }
+  private async programmer(cmd: Command) {
+    const state = await this.request("programmerCommand", { command: cmd }, "programmerState");
+    this.programmerState(state);
+  }
+  private apply(cmd: Command) {
+    const s = reduce(this.state, cmd);
+    this.emit(NO_DIRTY.has(cmd.t) ? s : { ...s, workspace: { ...s.workspace, dirty: true } });
+  }
+  private async dispatch(cmd: Command) {
+    const c = (op: string, args?: unknown) => this.command(op, args);
+    switch (cmd.t) {
+      case "selectLasers": case "saveGroup": case "setPosition": case "setAttr":
+      case "applyPreset": case "storePreset": case "presetOp": case "movePreset":
+      case "cueOp": case "setCue": case "focusCue": case "setLaserZones":
+      case "undo": case "redo": case "clear": case "clearAll":
+        await this.programmer(cmd); return;
+      case "playCue": await c("playCue", { page: cmd.page, slot: cmd.slot, action: cmd.how }); break;
+      case "stopCue": await c("stopCue", { page: cmd.page, slot: cmd.slot }); break;
+      case "stopAll": await c("stopAll"); break;
+      case "setCueMode": await c("setCueMode", cmd.mode === "single" ? "one" : "multi"); break;
+      case "setPage":
+        await c("setPage", cmd.page);
+        this.loadCuePage(cmd.page);
+        break;
+      case "setZoneGeometry": await c("setZoneGeometry", { zone: cmd.zone, key: cmd.key, value: cmd.value }); break;
+      case "setZoneMesh": {
+        const z = this.state.zones.find((x) => x.id === cmd.zone);
+        await c("setZoneMesh", { zone: cmd.zone, cols: cmd.cols ?? z?.mesh.cols ?? 2,
+          rows: cmd.rows ?? z?.mesh.rows ?? 2, points: cmd.points });
+        break;
+      }
+      case "setZone": {
+        if (cmd.patch.enabled !== undefined) await c("setZoneMute", { zone: cmd.zone, muted: !cmd.patch.enabled });
+        for (const [key, value] of Object.entries(cmd.patch.live ?? {})) {
+          await c("setZoneLive", { zone: cmd.zone, key, value });
+        }
+        break;
+      }
+      case "resetLive": await c("resetZoneLive", { ids: cmd.ids }); break;
+      case "setProjector": {
+        if (Object.keys(cmd.patch).some((key) => ["colorShift", "enabled", "name", "serial", "online"].includes(key))) {
+          throw new Error("That projector field is not a native BEYOND setter");
+        }
+        await this.request("projectorPatch", { id: cmd.id, patch: cmd.patch });
+        this.apply(cmd);
+        await this.request("queryProjector", { id: cmd.id });
+        return;
+      }
+      case "setSafety": {
+        if (Object.keys(cmd.patch).some((k) => !["outputEnabled", "blackout"].includes(k))) {
+          throw new Error("BAM / masks / audience control is not connected to hardware");
+        }
+        if (cmd.patch.outputEnabled !== undefined) await c("setOutputEnabled", cmd.patch.outputEnabled);
+        if (cmd.patch.blackout !== undefined) await c("setBlackout", cmd.patch.blackout);
+        break;
+      }
+      case "setPause": await c("setPause", cmd.on); break;
+      case "setLiveControl": await c("setLiveControl", { key: cmd.key, value: cmd.value }); break;
+      case "quickFx": await c("quickFx", { layer: cmd.layer, slot: cmd.slot, on: cmd.on }); break;
+      case "setTimeline": {
+        if (cmd.patch.playing !== undefined) await c("timeline", { type: cmd.patch.playing ? "play" : "stop" });
+        if (cmd.patch.playhead !== undefined) await c("timeline", { type: "setPosition", value: cmd.patch.playhead });
+        break;
+      }
+      case "setTimecode": {
+        if (cmd.patch.frames !== undefined) {
+          await this.request("setTimecode", { milliseconds: Math.round(cmd.patch.frames * 1000 / this.state.timecode.fps) });
+        }
+        break;
+      }
+      case "setShapes": case "setFrame": case "setEffect":
+        this.apply(cmd);
+        this.log("Studio preview only; frame streaming is not connected yet");
+        return;
+      case "setZoneBam": case "setZoneRouting":
+        throw new Error("Hardware BAM / zone-to-projector routing is not connected yet");
+      case "saveWorkspace": case "openWorkspace":
+        throw new Error("BEYOND workspace synchronization is not connected yet");
+      default: throw new Error("No bridge mapping");
+    }
+    this.apply(cmd);
+  }
+}

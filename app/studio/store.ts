@@ -1,13 +1,15 @@
 "use client";
 import { useSyncExternalStore } from "react";
 import { MockBackend, type Backend, type Command } from "./backend";
+import { LiveBackend } from "./live-backend";
 import type { StudioState } from "./model";
 
-// One backend instance per page. Swap MockBackend for a real backend here;
-// the UI never imports protocol code.
+// One backend instance for both touch and desktop. ?backend=mock opens the design preview.
 let backend: Backend | null = null;
 export function getBackend(): Backend {
-  if (!backend) backend = new MockBackend();
+  if (!backend) backend = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("backend") === "mock"
+    ? new MockBackend()
+    : new LiveBackend();
   return backend;
 }
 
