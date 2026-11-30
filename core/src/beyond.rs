@@ -770,6 +770,91 @@ mod tests {
     }
 
     #[test]
+    fn shared_zone_selection_is_deduplicated() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+        cfg.laser_zones.insert(1, vec![1, 2]);
+        cfg.laser_zones.insert(2, vec![2, 3]);
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend.send(&Command::SelectLasers(vec![1, 2])).unwrap();
+
+        let mut messages = Vec::new();
+        for _ in 0..4 {
+            let mut buf = [0u8; 256];
+            let (n, _) = rx.recv_from(&mut buf).unwrap();
+            messages.push(decode_message(&buf[..n]).unwrap());
+        }
+
+        assert_eq!(messages[0].address, "/beyond/general/UnselectAllZones");
+        let mut selected = messages[1..]
+            .iter()
+            .map(|m| m.address.as_str())
+            .collect::<Vec<_>>();
+        selected.sort_unstable();
+        assert_eq!(
+            selected,
+            vec![
+                "/beyond/zone/0/select",
+                "/beyond/zone/1/select",
+                "/beyond/zone/2/select",
+            ]
+        );
+    }
+
+    #[test]
+    fn routing_change_redirects_following_live_control() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend
+            .send(&Command::SetLaserZones {
+                laser: 7,
+                zone_ids: vec![4],
+            })
+            .unwrap();
+        backend
+            .send(&Command::SetAttr {
+                ids: vec![7],
+                attr: "brightness".into(),
+                value: 0.4,
+            })
+            .unwrap();
+
+        let mut buf = [0u8; 256];
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        let first = decode_message(&buf[..n]).unwrap();
+        assert_eq!(first.address, "/beyond/zone/3/livecontrol/brightness");
+
+        backend
+            .send(&Command::SetLaserZones {
+                laser: 7,
+                zone_ids: vec![2],
+            })
+            .unwrap();
+        backend
+            .send(&Command::SetAttr {
+                ids: vec![7],
+                attr: "brightness".into(),
+                value: 0.7,
+            })
+            .unwrap();
+
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        let second = decode_message(&buf[..n]).unwrap();
+        assert_eq!(second.address, "/beyond/zone/1/livecontrol/brightness");
+    }
+
+    #[test]
     fn backend_sends_master_pause() {
         let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
         rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
