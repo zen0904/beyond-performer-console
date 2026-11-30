@@ -108,6 +108,35 @@ pub struct Cue {
     pub content: BTreeMap<u32, LaserPatch>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CuePatch {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slot: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<ShapeKind>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub running: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<CueTrigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_in: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fade_out: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content: Option<BTreeMap<u32, LaserPatch>>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CueMode {
@@ -232,6 +261,13 @@ pub enum ProgrammerCommand {
         #[serde(default)]
         shape: Option<ShapeKind>,
     },
+    SetCue {
+        page: u32,
+        slot: u32,
+        patch: CuePatch,
+    },
+    Undo,
+    Redo,
     Clear,
     ClearAll,
 }
@@ -253,18 +289,50 @@ pub struct ProgrammerResult {
 #[derive(Clone, Debug, Default)]
 pub struct ProgrammerEngine {
     pub state: ProgrammerState,
+    past: Vec<ProgrammerState>,
+    future: Vec<ProgrammerState>,
 }
 
 impl ProgrammerEngine {
     pub fn new(state: ProgrammerState) -> Self {
-        Self { state }
+        Self {
+            state,
+            past: Vec::new(),
+            future: Vec::new(),
+        }
     }
 
     pub fn apply(&mut self, command: &ProgrammerCommand) -> ProgrammerResult {
-        let before = self.state.lasers.clone();
-        self.reduce(command);
+        let before_state = self.state.clone();
+        let before_lasers = self.state.lasers.clone();
+
+        match command {
+            ProgrammerCommand::Undo => {
+                if let Some(previous) = self.past.pop() {
+                    self.future.push(self.state.clone());
+                    self.state = previous;
+                }
+            }
+            ProgrammerCommand::Redo => {
+                if let Some(next) = self.future.pop() {
+                    self.past.push(self.state.clone());
+                    self.state = next;
+                }
+            }
+            _ => {
+                if undoable(command) {
+                    self.past.push(before_state);
+                    if self.past.len() > 200 {
+                        self.past.remove(0);
+                    }
+                    self.future.clear();
+                }
+                self.reduce(command);
+            }
+        }
+
         ProgrammerResult {
-            laser_changes: diff_lasers(&before, &self.state.lasers),
+            laser_changes: diff_lasers(&before_lasers, &self.state.lasers),
             state: self.state.clone(),
         }
     }
@@ -433,6 +501,19 @@ impl ProgrammerEngine {
                 name,
                 shape,
             } => self.cue_op(*op, *page, *slot, *to, name.as_deref(), *shape),
+            ProgrammerCommand::SetCue { page, slot, patch } => {
+                if let Some(cue) = self
+                    .state
+                    .cues
+                    .iter_mut()
+                    .find(|cue| cue.page == *page && cue.slot == *slot)
+                {
+                    apply_cue_patch(cue, patch);
+                }
+            }
+            ProgrammerCommand::Undo | ProgrammerCommand::Redo => {
+                // History is handled in apply().
+            }
             ProgrammerCommand::Clear => {
                 if !self.state.selection.is_empty() {
                     self.state.selection.clear();
@@ -588,6 +669,61 @@ impl ProgrammerEngine {
                 .insert(family.to_owned());
         }
     }
+}
+
+fn apply_cue_patch(cue: &mut Cue, patch: &CuePatch) {
+    if let Some(page) = patch.page {
+        cue.page = page;
+    }
+    if let Some(slot) = patch.slot {
+        cue.slot = slot;
+    }
+    if let Some(name) = &patch.name {
+        cue.name = name.clone();
+    }
+    if let Some(color) = &patch.color {
+        cue.color = color.clone();
+    }
+    if let Some(shape) = patch.shape {
+        cue.shape = shape;
+    }
+    if let Some(running) = patch.running {
+        cue.running = running;
+    }
+    if let Some(mode) = patch.mode {
+        cue.mode = mode;
+    }
+    if let Some(transition) = patch.transition {
+        cue.transition = transition.max(0.0);
+    }
+    if let Some(fade_in) = patch.fade_in {
+        cue.fade_in = fade_in.max(0.0);
+    }
+    if let Some(fade_out) = patch.fade_out {
+        cue.fade_out = fade_out.max(0.0);
+    }
+    if let Some(delay) = patch.delay {
+        cue.delay = delay.max(0.0);
+    }
+    if let Some(content) = &patch.content {
+        cue.content = content.clone();
+    }
+}
+
+fn undoable(command: &ProgrammerCommand) -> bool {
+    matches!(
+        command,
+        ProgrammerCommand::SelectLasers { .. }
+            | ProgrammerCommand::SetPosition { .. }
+            | ProgrammerCommand::SetAttr { .. }
+            | ProgrammerCommand::ApplyPreset { .. }
+            | ProgrammerCommand::StorePreset { .. }
+            | ProgrammerCommand::PresetOp { .. }
+            | ProgrammerCommand::MovePreset { .. }
+            | ProgrammerCommand::SetCueMode { .. }
+            | ProgrammerCommand::CueOp { .. }
+            | ProgrammerCommand::SetCue { .. }
+    )
 }
 
 fn cue_key(page: u32, slot: u32) -> String {
@@ -919,6 +1055,41 @@ mod tests {
         assert!(e.state.cues[1].running);
         assert_eq!(e.state.lasers[0].pos.x, 0.7);
         assert_eq!(result.laser_changes.len(), 1);
+    }
+
+    #[test]
+    fn undo_redo_restores_programmer_and_returns_laser_diff() {
+        let mut e = engine();
+        e.apply(&ProgrammerCommand::SetAttr {
+            ids: vec![1],
+            attr: "r".into(),
+            value: 0.9,
+        });
+        assert_eq!(e.state.lasers[0].color.r, 0.9);
+
+        let undone = e.apply(&ProgrammerCommand::Undo);
+        assert_eq!(e.state.lasers[0].color.r, 0.2);
+        assert_eq!(undone.laser_changes.len(), 1);
+
+        let redone = e.apply(&ProgrammerCommand::Redo);
+        assert_eq!(e.state.lasers[0].color.r, 0.9);
+        assert_eq!(redone.laser_changes.len(), 1);
+    }
+
+    #[test]
+    fn set_cue_accepts_cloud_partial_cue_patch() {
+        let mut e = engine();
+        let cmd: ProgrammerCommand = serde_json::from_str(
+            r#"{"t":"setCue","page":1,"slot":1,"patch":{"transition":2.5,"fadeIn":1.2,"fadeOut":0.7,"delay":0.25,"name":"Build"}}"#,
+        )
+        .unwrap();
+        e.apply(&cmd);
+        let cue = &e.state.cues[0];
+        assert_eq!(cue.name, "Build");
+        assert_eq!(cue.transition, 2.5);
+        assert_eq!(cue.fade_in, 1.2);
+        assert_eq!(cue.fade_out, 0.7);
+        assert_eq!(cue.delay, 0.25);
     }
 
     #[test]
