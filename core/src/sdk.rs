@@ -494,8 +494,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sdk_point_layout_matches_public_beyond_sdk() {
+    fn sdk_point_layout_matches_public_beyond_sdk_packed_record() {
         assert_eq!(std::mem::size_of::<SdkImagePoint>(), 20);
+        assert_eq!(std::mem::align_of::<SdkImagePoint>(), 1);
     }
 
     #[test]

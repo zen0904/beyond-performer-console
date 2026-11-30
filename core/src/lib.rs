@@ -5,6 +5,7 @@ pub mod beyond;
 pub mod fb4;
 pub mod framegen;
 pub mod fx;
+pub mod native_sdk;
 pub mod osc;
 pub mod pangoscript;
 pub mod programmer;

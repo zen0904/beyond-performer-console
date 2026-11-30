@@ -3,8 +3,9 @@ use beyond_studio_core::{
     bam::apply_bam,
     framegen::build_frame,
     fx::apply_fx,
+    native_sdk::NativeBeyondSdk,
     safety::apply_safety_geometry,
-    sdk::{BeyondSdk, ScanRate, SdkImagePoint},
+    sdk::{BeyondSdk, ScanRate, SdkError, SdkImagePoint},
 };
 use beyond_studio_core::{
     bam::BamMap,
@@ -241,6 +242,7 @@ enum ServerPacket {
         protocol: &'static str,
         request_id: Option<String>,
         loaded: bool,
+        transport: Option<String>,
         beyond_started: Option<bool>,
         beyond_ready: Option<bool>,
         dll_version: Option<i32>,
@@ -301,6 +303,226 @@ type SharedProgrammer = Arc<Mutex<Option<ProgrammerEngine>>>;
 type Subscribers = Arc<Mutex<Vec<mpsc::Sender<String>>>>;
 
 #[cfg(windows)]
+enum SdkTransport {
+    Native(NativeBeyondSdk),
+    Dll(BeyondSdk),
+}
+
+#[cfg(windows)]
+impl SdkTransport {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Native(_) => "native-win32",
+            Self::Dll(_) => "BEYONDIO.dll",
+        }
+    }
+
+    fn protocol_version(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => Ok(sdk.protocol_version()),
+            Self::Dll(sdk) => sdk.dll_version(),
+        }
+    }
+
+    fn beyond_started(&self) -> Result<bool, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.beyond_started(),
+            Self::Dll(sdk) => sdk.beyond_started(),
+        }
+    }
+
+    fn beyond_ready(&self) -> Result<bool, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.beyond_ready(),
+            Self::Dll(sdk) => sdk.beyond_ready(),
+        }
+    }
+
+    fn beyond_version(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.beyond_version(),
+            Self::Dll(sdk) => sdk.beyond_version(),
+        }
+    }
+
+    fn projector_count(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.projector_count(),
+            Self::Dll(sdk) => sdk.projector_count(),
+        }
+    }
+
+    fn zone_count(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.zone_count(),
+            Self::Dll(sdk) => sdk.zone_count(),
+        }
+    }
+
+    fn enable_output(&self) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.enable_output(),
+            Self::Dll(sdk) => sdk.enable_output(),
+        }
+    }
+
+    fn disable_output(&self) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.disable_output(),
+            Self::Dll(sdk) => sdk.disable_output(),
+        }
+    }
+
+    fn blackout(&self) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.blackout(),
+            Self::Dll(sdk) => sdk.blackout(),
+        }
+    }
+
+    fn create_zone_image(&self, zone: u32, name: &str) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.create_zone_image(zone, name),
+            Self::Dll(sdk) => sdk.create_zone_image(zone, name),
+        }
+    }
+
+    fn delete_zone_image(&self, name: &str) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.delete_zone_image(name),
+            Self::Dll(sdk) => sdk.delete_zone_image(name),
+        }
+    }
+
+    fn send_frame(
+        &self,
+        name: &str,
+        points: &[SdkImagePoint],
+        zones: &[u8],
+        rate: ScanRate,
+    ) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.send_frame(name, points, zones, rate),
+            Self::Dll(sdk) => sdk.send_frame(name, points, zones, rate),
+        }
+    }
+
+    fn get_timecode_ms(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.get_timecode_ms(),
+            Self::Dll(sdk) => sdk.get_timecode_ms(),
+        }
+    }
+
+    fn set_timecode_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_timecode_ms(milliseconds),
+            Self::Dll(sdk) => sdk.set_timecode_ms(milliseconds),
+        }
+    }
+
+    fn set_midi_in(
+        &self,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        device_index: u8,
+    ) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_midi_in(command, data1, data2, device_index),
+            Self::Dll(sdk) => sdk
+                .set_midi_in(command, data1, data2, device_index)
+                .map(|_| ()),
+        }
+    }
+
+    fn set_midi_out(
+        &self,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        device_index: u8,
+    ) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_midi_out(command, data1, data2, device_index),
+            Self::Dll(sdk) => sdk
+                .set_midi_out(command, data1, data2, device_index)
+                .map(|_| ()),
+        }
+    }
+
+    fn set_dmx(&self, universe: u32, data: &[u8; 512]) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_dmx(universe, data),
+            Self::Dll(sdk) => sdk.set_dmx(universe, data),
+        }
+    }
+
+    fn set_channels(&self, values: &[f32]) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_channels(values),
+            Self::Dll(sdk) => sdk.set_channels(values),
+        }
+    }
+
+    fn timeline_play(&self) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_play(),
+            Self::Dll(sdk) => sdk.timeline_play(),
+        }
+    }
+
+    fn timeline_stop(&self) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_stop(),
+            Self::Dll(sdk) => sdk.timeline_stop(),
+        }
+    }
+
+    fn timeline_position_ms(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_position_ms(),
+            Self::Dll(sdk) => sdk.timeline_position_ms(),
+        }
+    }
+
+    fn timeline_duration_ms(&self) -> Result<i32, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_duration_ms(),
+            Self::Dll(sdk) => sdk.timeline_duration_ms(),
+        }
+    }
+
+    fn set_timeline_position_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_timeline_position_ms(milliseconds),
+            Self::Dll(sdk) => sdk.set_timeline_position_ms(milliseconds),
+        }
+    }
+
+    fn timeline_online(&self) -> Result<bool, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_online(),
+            Self::Dll(sdk) => sdk.timeline_online(),
+        }
+    }
+
+    fn set_timeline_online(&self, enabled: bool) -> Result<(), SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.set_timeline_online(enabled),
+            Self::Dll(sdk) => sdk.set_timeline_online(enabled),
+        }
+    }
+
+    fn timeline_playing(&self) -> Result<bool, SdkError> {
+        match self {
+            Self::Native(sdk) => sdk.timeline_playing(),
+            Self::Dll(sdk) => sdk.timeline_playing(),
+        }
+    }
+}
+
+#[cfg(windows)]
 struct ActiveRender {
     image_name: String,
     sdk_zones: Vec<u8>,
@@ -328,7 +550,7 @@ struct RenderEvent {
 
 struct SdkRuntime {
     #[cfg(windows)]
-    sdk: BeyondSdk,
+    sdk: SdkTransport,
     #[cfg(windows)]
     zone_images: HashSet<String>,
     #[cfg(windows)]
@@ -344,10 +566,17 @@ impl SdkRuntime {
 
         #[cfg(windows)]
         {
-            let path = env::var_os("BEYONDIO_PATH")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("BEYONDIO.dll"));
-            let sdk = BeyondSdk::load(&path).map_err(|e| format!("{} ({})", e, path.display()))?;
+            let sdk = if matches!(mode.as_str(), "dll" | "legacy-dll") {
+                let path = env::var_os("BEYONDIO_PATH")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from("BEYONDIO.dll"));
+                SdkTransport::Dll(
+                    BeyondSdk::load(&path).map_err(|e| format!("{} ({})", e, path.display()))?,
+                )
+            } else {
+                SdkTransport::Native(NativeBeyondSdk::new())
+            };
+
             return Ok(Some(Self {
                 sdk,
                 zone_images: HashSet::new(),
@@ -828,7 +1057,12 @@ impl SdkRuntime {
                     Ok(true)
                 }
                 TimelineAction::QuickSave => Ok(false),
-                TimelineAction::EnableTimecode(_) => Ok(false),
+                TimelineAction::EnableTimecode(enabled) => {
+                    self.sdk
+                        .set_timeline_online(*enabled)
+                        .map_err(|e| e.to_string())?;
+                    Ok(true)
+                }
             }
         }
 
@@ -862,7 +1096,7 @@ impl SdkRuntime {
             let mut errors = Vec::new();
             let beyond_started = capture(&mut errors, || self.sdk.beyond_started());
             let beyond_ready = capture(&mut errors, || self.sdk.beyond_ready());
-            let dll_version = capture(&mut errors, || self.sdk.dll_version());
+            let dll_version = capture(&mut errors, || self.sdk.protocol_version());
             let beyond_version = capture(&mut errors, || self.sdk.beyond_version());
             let projector_count = capture(&mut errors, || self.sdk.projector_count());
             let zone_count = capture(&mut errors, || self.sdk.zone_count());
@@ -875,6 +1109,7 @@ impl SdkRuntime {
                 protocol: PROTOCOL,
                 request_id,
                 loaded: true,
+                transport: Some(self.sdk.name().into()),
                 beyond_started,
                 beyond_ready,
                 dll_version,
@@ -900,6 +1135,7 @@ impl SdkRuntime {
                 protocol: PROTOCOL,
                 request_id,
                 loaded: false,
+                transport: None,
                 beyond_started: None,
                 beyond_ready: None,
                 dll_version: None,
@@ -1366,6 +1602,7 @@ fn handle_packet(
                 protocol: PROTOCOL,
                 request_id,
                 loaded: false,
+                transport: None,
                 beyond_started: None,
                 beyond_ready: None,
                 dll_version: None,
