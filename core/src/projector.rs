@@ -71,6 +71,10 @@ pub struct ProjectorPatch {
     pub color_levels: Option<RgbLevels>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color_shift: Option<RgbLevels>,
+    /// BEYOND's native ColorShift is a single scalar (not per-channel RGB).
+    /// Use this to control the actual Projector Object Tree value.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_shift_scalar: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +121,14 @@ pub fn projector_patch_commands(
     }
 
     let mut out = Vec::new();
+    if let Some(shift) = patch.color_shift_scalar {
+        out.push(Command::SetProjector {
+            id,
+            key: "colorShiftScalar".into(),
+            value: shift,
+        });
+    }
+
     // DefaultSampleRate is the native projector PPS value. Its configured
     // MaxSampleRate is a separate scanner limiter and must not be overwritten.
     if let Some(pps) = patch.scan_rate {
@@ -205,6 +217,18 @@ mod tests {
             &commands[0],
             Command::SetProjector { id: 1, key, value }
                 if key == "defaultSampleRate" && *value == 30_000.0
+        ));
+    }
+
+    #[test]
+    fn scalar_color_shift_is_supported_as_distinct_native_field() {
+        let patch: ProjectorPatch = serde_json::from_str(r#"{"colorShiftScalar":4.0}"#).unwrap();
+        let commands = projector_patch_commands(2, &patch).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(
+            &commands[0],
+            Command::SetProjector { id: 2, key, value }
+                if key == "colorShiftScalar" && *value == 4.0
         ));
     }
 

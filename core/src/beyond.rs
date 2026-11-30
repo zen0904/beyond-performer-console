@@ -459,6 +459,7 @@ impl BeyondBackend {
             "invX" | "invx" => ("invx", boolish(value)),
             "invY" | "invy" => ("invy", boolish(value)),
             "defaultSampleRate" => ("DefaultSampleRate", value),
+            "colorShiftScalar" => ("ColorShift", value),
             "maxRed" => ("MaxRed", normalized_percent(value)),
             "maxGreen" => ("MaxGreen", normalized_percent(value)),
             "maxBlue" => ("MaxBlue", normalized_percent(value)),
@@ -470,7 +471,7 @@ impl BeyondBackend {
         };
         let address = if matches!(
             name,
-            "DefaultSampleRate" | "MaxRed" | "MaxGreen" | "MaxBlue"
+            "DefaultSampleRate" | "ColorShift" | "MaxRed" | "MaxGreen" | "MaxBlue"
         ) {
             format!("/b/Projector/{id}/{name}")
         } else {
