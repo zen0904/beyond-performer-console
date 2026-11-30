@@ -1,6 +1,7 @@
 #[cfg(windows)]
-use beyond_studio_core::{framegen::build_frame, fx::apply_fx, sdk::BeyondSdk};
+use beyond_studio_core::{bam::apply_bam, framegen::build_frame, fx::apply_fx, sdk::BeyondSdk};
 use beyond_studio_core::{
+    bam::BamMap,
     framegen::{FrameSettings, ShapeObj},
     fx::FxNode,
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
@@ -68,6 +69,10 @@ enum ClientPacket {
         #[serde(default)]
         request_id: Option<String>,
     },
+    SetTimecode {
+        request_id: String,
+        milliseconds: i32,
+    },
     StreamFrame {
         request_id: String,
         image_name: String,
@@ -76,6 +81,8 @@ enum ClientPacket {
         shapes: Vec<ShapeObj>,
         #[serde(default)]
         fx: Vec<FxNode>,
+        #[serde(default)]
+        bam: Option<BamMap>,
         #[serde(default)]
         time_seconds: f32,
         #[serde(default = "default_bpm")]
@@ -146,6 +153,11 @@ enum ServerPacket {
         beyond_version: Option<i32>,
         projector_count: Option<i32>,
         zone_count: Option<i32>,
+        timecode_ms: Option<i32>,
+        timeline_playing: Option<bool>,
+        timeline_position_ms: Option<i32>,
+        timeline_duration_ms: Option<i32>,
+        timeline_online: Option<bool>,
         error: Option<String>,
     },
     Capabilities {
@@ -205,6 +217,7 @@ impl SdkRuntime {
         zones: &[u32],
         shapes: &[ShapeObj],
         fx: &[FxNode],
+        bam: Option<&BamMap>,
         time_seconds: f32,
         bpm: f32,
         settings: &FrameSettings,
@@ -229,8 +242,11 @@ impl SdkRuntime {
             };
 
             let built = build_frame(shapes, settings).map_err(|e| e.to_string())?;
-            let points =
+            let mut points =
                 apply_fx(&built.points, fx, time_seconds, bpm).map_err(|e| e.to_string())?;
+            if let Some(bam) = bam {
+                apply_bam(&mut points, bam).map_err(|e| e.to_string())?;
+            }
 
             if !self.zone_images.contains(image_name) {
                 self.sdk
@@ -266,6 +282,7 @@ impl SdkRuntime {
                 zones,
                 shapes,
                 fx,
+                bam,
                 time_seconds,
                 bpm,
                 settings,
@@ -274,6 +291,60 @@ impl SdkRuntime {
                 "BEYOND SDK frame streaming is available only on the Windows bridge beside BEYOND"
                     .into(),
             )
+        }
+    }
+
+    fn set_timecode_ms(&mut self, milliseconds: i32) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk
+                .set_timecode_ms(milliseconds)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = milliseconds;
+            Err("BEYOND SDK timecode write is Windows-only".into())
+        }
+    }
+
+    fn execute_timeline(
+        &mut self,
+        action: &beyond_studio_core::TimelineAction,
+    ) -> Result<bool, String> {
+        #[cfg(windows)]
+        {
+            use beyond_studio_core::TimelineAction;
+            match action {
+                TimelineAction::Play => {
+                    self.sdk.timeline_play().map_err(|e| e.to_string())?;
+                    Ok(true)
+                }
+                TimelineAction::Stop => {
+                    self.sdk.timeline_stop().map_err(|e| e.to_string())?;
+                    Ok(true)
+                }
+                TimelineAction::SetPosition(seconds) => {
+                    let ms = (*seconds * 1000.0).round() as i32;
+                    self.sdk
+                        .set_timeline_position_ms(ms)
+                        .map_err(|e| e.to_string())?;
+                    Ok(true)
+                }
+                TimelineAction::QuickSave => {
+                    self.sdk.timeline_quick_save().map_err(|e| e.to_string())?;
+                    Ok(true)
+                }
+                TimelineAction::EnableTimecode(_) => Ok(false),
+            }
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = action;
+            Ok(false)
         }
     }
 
@@ -304,6 +375,11 @@ impl SdkRuntime {
             let beyond_version = capture(&mut errors, || self.sdk.beyond_version());
             let projector_count = capture(&mut errors, || self.sdk.projector_count());
             let zone_count = capture(&mut errors, || self.sdk.zone_count());
+            let timecode_ms = capture(&mut errors, || self.sdk.get_timecode_ms());
+            let timeline_playing = capture(&mut errors, || self.sdk.timeline_playing());
+            let timeline_position_ms = capture(&mut errors, || self.sdk.timeline_position_ms());
+            let timeline_duration_ms = capture(&mut errors, || self.sdk.timeline_duration_ms());
+            let timeline_online = capture(&mut errors, || self.sdk.timeline_online());
             return ServerPacket::SdkStatus {
                 protocol: PROTOCOL,
                 request_id,
@@ -314,6 +390,11 @@ impl SdkRuntime {
                 beyond_version,
                 projector_count,
                 zone_count,
+                timecode_ms,
+                timeline_playing,
+                timeline_position_ms,
+                timeline_duration_ms,
+                timeline_online,
                 error: if errors.is_empty() {
                     None
                 } else {
@@ -334,6 +415,11 @@ impl SdkRuntime {
                 beyond_version: None,
                 projector_count: None,
                 zone_count: None,
+                timecode_ms: None,
+                timeline_playing: None,
+                timeline_position_ms: None,
+                timeline_duration_ms: None,
+                timeline_online: None,
                 error: Some("BEYONDIO.dll is Windows-only".into()),
             }
         }
@@ -525,13 +611,35 @@ fn handle_packet(
         ClientPacket::Command {
             request_id,
             command,
-        } => match backend.lock().unwrap().send(&command) {
-            Ok(_) => Some(ServerPacket::Ack {
-                protocol: PROTOCOL,
-                request_id,
-            }),
-            Err(e) => Some(error_packet(request_id, format!("{e:?}"))),
-        },
+        } => {
+            if let Command::Timeline(action) = &command {
+                let sdk_result = {
+                    let mut guard = sdk.lock().unwrap();
+                    match guard.as_mut() {
+                        Some(runtime) => runtime.execute_timeline(action),
+                        None => Ok(false),
+                    }
+                };
+                match sdk_result {
+                    Ok(true) => {
+                        return Some(ServerPacket::Ack {
+                            protocol: PROTOCOL,
+                            request_id,
+                        });
+                    }
+                    Err(e) => return Some(error_packet(request_id, e)),
+                    Ok(false) => {}
+                }
+            }
+
+            match backend.lock().unwrap().send(&command) {
+                Ok(_) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id,
+                }),
+                Err(e) => Some(error_packet(request_id, format!("{e:?}"))),
+            }
+        }
         ClientPacket::SetObject {
             request_id,
             property,
@@ -617,6 +725,25 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
             }
         }
+        ClientPacket::SetTimecode {
+            request_id,
+            milliseconds,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.set_timecode_ms(milliseconds) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
         ClientPacket::SdkStatus { request_id } => match sdk.lock().unwrap().as_ref() {
             Some(runtime) => Some(runtime.status_packet(request_id)),
             None => Some(ServerPacket::SdkStatus {
@@ -629,6 +756,11 @@ fn handle_packet(
                 beyond_version: None,
                 projector_count: None,
                 zone_count: None,
+                timecode_ms: None,
+                timeline_playing: None,
+                timeline_position_ms: None,
+                timeline_duration_ms: None,
+                timeline_online: None,
                 error: Some("BEYOND SDK is not loaded on this bridge".into()),
             }),
         },
@@ -639,6 +771,7 @@ fn handle_packet(
             zones,
             shapes,
             fx,
+            bam,
             time_seconds,
             bpm,
             frame,
@@ -652,6 +785,7 @@ fn handle_packet(
                         &zones,
                         &shapes,
                         &fx,
+                        bam.as_ref(),
                         time_seconds,
                         bpm,
                         &frame,
@@ -763,12 +897,15 @@ fn capabilities(backend: &BeyondBackend, sdk_enabled: bool) -> Vec<CapabilityIte
         .iter()
         .copied()
         .map(|feature| {
-            let capability =
-                if matches!(feature, Feature::ShapeEditor | Feature::FxEditor) && sdk_enabled {
-                    Capability::Supported
-                } else {
-                    backend.capability(feature)
-                };
+            let capability = if matches!(
+                feature,
+                Feature::ShapeEditor | Feature::FxEditor | Feature::Bam | Feature::Timecode
+            ) && sdk_enabled
+            {
+                Capability::Supported
+            } else {
+                backend.capability(feature)
+            };
             CapabilityItem {
                 feature,
                 capability,

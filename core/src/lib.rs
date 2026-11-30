@@ -1,5 +1,6 @@
 //! BEYOND Studio core: backend-neutral commands plus concrete BEYOND 5.6 transports.
 
+pub mod bam;
 pub mod beyond;
 pub mod framegen;
 pub mod fx;

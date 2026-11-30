@@ -145,7 +145,7 @@ mod imp {
     type DeleteImageFn = unsafe extern "C" fn(*const c_char) -> i32;
     type SendFrameFn =
         unsafe extern "C" fn(*const c_char, i32, *const c_void, *const c_void, i32) -> i32;
-    type TimelineSetPosFn = unsafe extern "C" fn(i32) -> i32;
+    type SetIntFn = unsafe extern "C" fn(i32) -> i32;
 
     pub struct BeyondSdk {
         library: Library,
@@ -282,12 +282,29 @@ mod imp {
             Ok(())
         }
 
+        pub fn get_timecode_ms(&self) -> Result<i32, SdkError> {
+            self.call_no_arg(b"ldbGetTimeCode\0", "ldbGetTimeCode")
+        }
+
+        pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<i32, SdkError> {
+            let f: SetIntFn = self.symbol(b"ldbSetTimeCode\0", "ldbSetTimeCode")?;
+            Ok(unsafe { f(milliseconds) })
+        }
+
         pub fn timeline_play(&self) -> Result<(), SdkError> {
             self.require_success(b"ldbTimelinePlay\0", "ldbTimelinePlay")
         }
 
         pub fn timeline_stop(&self) -> Result<(), SdkError> {
             self.require_success(b"ldbTimelineStop\0", "ldbTimelineStop")
+        }
+
+        pub fn timeline_quick_save(&self) -> Result<(), SdkError> {
+            self.require_success(b"ldbTimelineQuickSave\0", "ldbTimelineQuickSave")
+        }
+
+        pub fn timeline_playing(&self) -> Result<bool, SdkError> {
+            Ok(self.call_no_arg(b"ldbTimelineGetPlaying\0", "ldbTimelineGetPlaying")? != 0)
         }
 
         pub fn timeline_position_ms(&self) -> Result<i32, SdkError> {
@@ -299,9 +316,21 @@ mod imp {
         }
 
         pub fn set_timeline_position_ms(&self, ms: i32) -> Result<(), SdkError> {
-            let f: TimelineSetPosFn = self.symbol(b"ldbTimelineSetPos\0", "ldbTimelineSetPos")?;
+            let f: SetIntFn = self.symbol(b"ldbTimelineSetPos\0", "ldbTimelineSetPos")?;
             if unsafe { f(ms) } == 0 {
                 return Err(SdkError::CallFailed("ldbTimelineSetPos"));
+            }
+            Ok(())
+        }
+
+        pub fn timeline_online(&self) -> Result<bool, SdkError> {
+            Ok(self.call_no_arg(b"ldbTimelineGetOnline\0", "ldbTimelineGetOnline")? != 0)
+        }
+
+        pub fn set_timeline_online(&self, enabled: bool) -> Result<(), SdkError> {
+            let f: SetIntFn = self.symbol(b"ldbTimelineSetOnline\0", "ldbTimelineSetOnline")?;
+            if unsafe { f(i32::from(enabled)) } == 0 {
+                return Err(SdkError::CallFailed("ldbTimelineSetOnline"));
             }
             Ok(())
         }
