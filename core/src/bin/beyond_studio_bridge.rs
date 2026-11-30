@@ -178,6 +178,9 @@ enum ClientPacket {
         request_id: String,
         image_name: String,
     },
+    ListShows {
+        request_id: String,
+    },
     SaveShow {
         request_id: String,
         path: String,
@@ -274,6 +277,12 @@ enum ServerPacket {
         frames: u64,
         fps: f32,
         error: Option<String>,
+    },
+    ShowList {
+        protocol: &'static str,
+        request_id: String,
+        directory: String,
+        names: Vec<String>,
     },
     ShowSaved {
         protocol: &'static str,
@@ -1778,6 +1787,31 @@ fn handle_packet(
                 )),
             }
         }
+        ClientPacket::ListShows { request_id } => {
+            let directory = studio_shows_directory();
+            let result =
+                std::fs::create_dir_all(&directory).and_then(|_| std::fs::read_dir(&directory));
+            match result {
+                Ok(entries) => {
+                    let mut names: Vec<String> = entries
+                        .filter_map(Result::ok)
+                        .filter_map(|entry| entry.file_name().into_string().ok())
+                        .filter_map(|name| name.strip_suffix(".zenlaser").map(ToOwned::to_owned))
+                        .collect();
+                    names.sort();
+                    Some(ServerPacket::ShowList {
+                        protocol: PROTOCOL,
+                        request_id,
+                        directory: directory.to_string_lossy().into_owned(),
+                        names,
+                    })
+                }
+                Err(e) => Some(error_packet(
+                    Some(request_id),
+                    format!("list shows failed: {e}"),
+                )),
+            }
+        }
         ClientPacket::SaveShow {
             request_id,
             path,
@@ -2127,6 +2161,15 @@ fn error_packet(request_id: Option<String>, error: String) -> ServerPacket {
         request_id,
         error,
     }
+}
+
+fn studio_shows_directory() -> std::path::PathBuf {
+    env::var_os("LOCALAPPDATA")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(env::temp_dir)
+        .join("ZEN")
+        .join("BEYONDStudio")
+        .join("Shows")
 }
 
 fn query_address(request_id: &str) -> String {

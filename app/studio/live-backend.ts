@@ -77,6 +77,7 @@ export class LiveBackend implements Backend {
   private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" }>();
   private masterQueries = new Set<string>();
   private cuePages = new Set<number>();
+  private showsDirectory = "";
   private queue: Promise<void> = Promise.resolve();
   private renderQueue: Promise<void> = Promise.resolve();
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -177,6 +178,78 @@ export class LiveBackend implements Backend {
     }
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
     this.loadCuePage(1);
+    void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
+  }
+
+  private async refreshShows() {
+    const packet = await this.request("listShows", {}, "showList");
+    this.showsDirectory = String(packet.directory);
+    const names = packet.names as string[];
+    this.emit({
+      ...this.state,
+      workspace: {
+        ...this.state.workspace,
+        recent: names.map((name) => name + ".zenlaser"),
+      },
+    });
+  }
+
+  private async studioShowPath(fileName: string): Promise<string> {
+    if (!this.showsDirectory) await this.refreshShows();
+    return this.showsDirectory + "/" + fileName;
+  }
+
+  private async saveStudioShow(name: string) {
+    const fileName = name + ".zenlaser";
+    const path = await this.studioShowPath(fileName);
+    const workspace = { ...this.state.workspace, name, path, dirty: false };
+    const savedState = { ...this.state, workspace };
+    await this.request("saveShow", { path, state: savedState }, "showSaved");
+    this.emit({
+      ...savedState,
+      workspace: {
+        ...workspace,
+        autosave: new Date().toLocaleTimeString(),
+        recent: [fileName, ...this.state.workspace.recent.filter((item) => item !== fileName)],
+      },
+    });
+  }
+
+  private async loadStudioShow(fileName: string) {
+    const name = fileName.replace(/\.zenlaser$/, "");
+    const path = await this.studioShowPath(name + ".zenlaser");
+    const result = await this.request("loadShow", { path }, "showLoaded");
+    const saved = result.state as StudioState;
+    if (!saved || !Array.isArray(saved.lasers) || !Array.isArray(saved.cues)
+        || !Array.isArray(saved.shapes) || !Array.isArray(saved.zones)) {
+      throw new Error("This Studio show has no valid Studio state");
+    }
+    const original = this.state;
+    const program = await this.request("loadProgrammer", {
+      state: {
+        lasers: saved.lasers, groups: saved.groups, presets: saved.presets,
+        cues: saved.cues, selection: saved.selection,
+        activePresets: saved.activePresets, focusedCue: saved.focusedCue,
+        cueMode: saved.cueMode, touched: saved.touched,
+      },
+    }, "programmerState");
+    this.emit({
+      ...saved,
+      connected: true,
+      projectors: original.projectors,
+      safety: {
+        ...saved.safety,
+        outputEnabled: original.safety.outputEnabled,
+        blackout: original.safety.blackout,
+      },
+      workspace: {
+        ...saved.workspace,
+        name, path, dirty: false,
+        recent: original.workspace.recent,
+      },
+    });
+    this.programmerState(program);
+    this.scheduleRender();
   }
 
   private loadCuePage(page: number) {
@@ -404,8 +477,12 @@ export class LiveBackend implements Backend {
         return;
       case "setZoneRouting":
         throw new Error("BEYOND zone-to-projector routing is not connected yet");
-      case "saveWorkspace": case "openWorkspace":
-        throw new Error("BEYOND workspace synchronization is not connected yet");
+      case "saveWorkspace":
+        await this.saveStudioShow(cmd.as ?? this.state.workspace.name);
+        return;
+      case "openWorkspace":
+        await this.loadStudioShow(cmd.name);
+        return;
       default: throw new Error("No bridge mapping");
     }
     this.apply(cmd);

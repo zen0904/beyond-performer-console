@@ -985,11 +985,11 @@ export function FilePage({ s, send, be }: P) {
   return (
     <div className="file">
       <div className="panel">
-        <div className="tool-title">Workspace</div>
+        <div className="tool-title">Studio Shows · Windows</div>
         <h2>{w.name}{w.dirty && <span className="mod"> ● modified</span>}</h2>
         <div className="muted">{w.path} · autosave {w.autosave}</div>
         <div className="seg">
-          <Btn kind="store" onClick={() => send({ t: "saveWorkspace" })}>Save</Btn>
+          <Btn kind="store" onClick={() => send({ t: "saveWorkspace" })}>Save Studio</Btn>
           <Btn onClick={() => setSaveAs(true)}>Save As…</Btn>
         </div>
         <div className="tool-title">Recent</div>
@@ -1005,7 +1005,7 @@ export function FilePage({ s, send, be }: P) {
         <div className="tool-title">Engine log</div>
         <div className="log">{s.log.map((l, i) => <div key={i}>{l}</div>)}</div>
       </div>
-      {saveAs && <NameDialog title="Save workspace as" initial={w.name} onDone={(n) => { setSaveAs(false); if (n) send({ t: "saveWorkspace", as: n }); }} />}
+      {saveAs && <NameDialog title="Save Studio show as" initial={w.name} onDone={(n) => { setSaveAs(false); if (n) send({ t: "saveWorkspace", as: n }); }} />}
     </div>
   );
 }
