@@ -226,8 +226,6 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
             <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{cap1(m)}</Btn>
           ))}
         </div>
-        {be.name === "Windows / BEYOND native" &&
-          <Btn onClick={() => send({ t: "refreshCueThumbnails", page })}>Refresh live Cue</Btn>}
         <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>Stop All</Btn>
       </div>
       {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}

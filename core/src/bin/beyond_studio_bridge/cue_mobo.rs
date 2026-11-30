@@ -4,9 +4,13 @@ use serde_json::{json, Value};
 use std::{
     io,
     net::TcpStream,
+    sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
-use tungstenite::{connect, stream::MaybeTlsStream, Error, Message};
+use tungstenite::{connect, stream::MaybeTlsStream, Error, Message, WebSocket};
+
+type MoboSocket = WebSocket<MaybeTlsStream<TcpStream>>;
+static MOBO_SESSION: OnceLock<Mutex<Option<MoboSocket>>> = OnceLock::new();
 
 fn encode_base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -17,8 +21,16 @@ fn encode_base64(bytes: &[u8]) -> String {
             | u32::from(chunk.get(2).copied().unwrap_or(0));
         out.push(ABC[((n >> 18) & 63) as usize] as char);
         out.push(ABC[((n >> 12) & 63) as usize] as char);
-        out.push(if chunk.len() > 1 { ABC[((n >> 6) & 63) as usize] as char } else { '=' });
-        out.push(if chunk.len() > 2 { ABC[(n & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 1 {
+            ABC[((n >> 6) & 63) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ABC[(n & 63) as usize] as char
+        } else {
+            '='
+        });
     }
     out
 }
@@ -49,10 +61,19 @@ fn request(
 }
 
 pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
-    if page == 0 {
-        return Err("BEYOND page starts at 1".into());
+    let lock = MOBO_SESSION.get_or_init(|| Mutex::new(None));
+    let mut session = lock.lock().map_err(|e| e.to_string())?;
+    if session.is_none() {
+        *session = Some(connect_native(host)?);
     }
-    let page_index = page - 1;
+    let result = fetch_page(session.as_mut().unwrap(), page);
+    if result.is_err() {
+        *session = None;
+    }
+    result
+}
+
+fn connect_native(host: &str) -> Result<MoboSocket, String> {
     let (mut ws, _) = connect(format!("ws://{host}:8085/"))
         .map_err(|e| format!("BEYOND native MoboLaser 8085: {e}"))?;
     if let MaybeTlsStream::Plain(stream) = ws.get_mut() {
@@ -62,9 +83,18 @@ pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
         stream
             .set_write_timeout(Some(Duration::from_millis(1200)))
             .map_err(|e| e.to_string())?;
+        stream.set_nodelay(true).map_err(|e| e.to_string())?;
     }
-    request(&mut ws, json!({"Cmd":"wsinfo"}))?;
-    request(&mut ws, json!({"Cmd":"pageinfo","index":page_index}))?;
+    Ok(ws)
+}
+
+fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
+    if page == 0 {
+        return Err("BEYOND page starts at 1".into());
+    }
+    let page_index = page - 1;
+    request(ws, json!({"Cmd":"wsinfo"}))?;
+    request(ws, json!({"Cmd":"pageinfo","index":page_index}))?;
 
     let started = Instant::now();
     let mut pages: Option<Vec<String>> = None;
@@ -122,7 +152,7 @@ pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
                                 continue;
                             }
                             request(
-                                &mut ws,
+                                ws,
                                 json!({
                                     "Cmd":"cuethumb", "size":64,
                                     "page":page_index, "cue":entry.slot-1,
@@ -174,7 +204,6 @@ pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
             break;
         }
     }
-    let _ = ws.close(None);
     let cues = cues.ok_or("BEYOND MoboLaser did not return PageInfo")?;
     let pages = pages.ok_or("BEYOND MoboLaser did not return WsInfo")?;
     if images.len() != expected {

@@ -97,8 +97,6 @@ enum ClientPacket {
     QueryNativeCueThumbnails {
         request_id: String,
         page: u32,
-        #[serde(default)]
-        refresh: bool,
     },
     QueryObject {
         request_id: String,
@@ -1593,7 +1591,7 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
             }
         }
-        ClientPacket::QueryNativeCueThumbnails { request_id, page, refresh: _ } => {
+        ClientPacket::QueryNativeCueThumbnails { request_id, page } => {
             match cue_mobo::read_page(page, beyond_host) {
                 Ok(live) => Some(ServerPacket::NativeCueThumbnails {
                     protocol: PROTOCOL,

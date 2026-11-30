@@ -97,9 +97,9 @@ export class LiveBackend implements Backend {
     if (extra.length) this.emit({ ...this.state, cues: [...this.state.cues, ...extra] });
   }
 
-  private async syncNativeThumbnails(page: number, refresh: boolean) {
+  private async syncNativeThumbnails(page: number) {
     const result = await this.request("queryNativeCueThumbnails",
-      { page, refresh }, "nativeCueThumbnails");
+      { page }, "nativeCueThumbnails");
     const raw = Array.isArray(result.thumbnails) ? result.thumbnails : [];
     const images = new Map<number, string>();
     for (const item of raw) {
@@ -145,7 +145,6 @@ export class LiveBackend implements Backend {
     if (changed) {
       this.emit({ ...state, workspace: { ...state.workspace, pages }, cues });
     }
-    if (refresh) this.log("BEYOND live Cue: page " + page + ", " + images.size + " native thumbnails");
   }
   private showsDirectory = "";
   private nativeWorkspacesDirectory = "";
@@ -303,7 +302,7 @@ export class LiveBackend implements Backend {
     if (!this.ready || this.thumbPolling || this.socket?.readyState !== WebSocket.OPEN) return;
     this.thumbPolling = true;
     try {
-      await this.syncNativeThumbnails(this.state.workspace.page, false);
+      await this.syncNativeThumbnails(this.state.workspace.page);
     } catch (e) {
       // The normal BEYOND connection state remains independent of the live
       // thumbnail stream, including while BEYOND restarts its MoboLaser server.
@@ -762,9 +761,6 @@ export class LiveBackend implements Backend {
         this.loadCuePage(cmd.page);
         void this.pollLiveCue();
         break;
-      case "refreshCueThumbnails":
-        await this.syncNativeThumbnails(cmd.page, true);
-        return;
       case "setZoneGeometry": await c("setZoneGeometry", { zone: cmd.zone, key: cmd.key, value: cmd.value }); break;
       case "setZoneMesh": {
         const z = this.state.zones.find((x) => x.id === cmd.zone);
