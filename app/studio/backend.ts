@@ -96,60 +96,9 @@ function setLaserAttr(l: Laser, attr: string, v: number): Laser {
 // into the live block of the zone it plays through.
 const ZONE_LIVE_CMDS = new Set(["setPosition", "setAttr", "applyPreset", "resetLive", "setLaserZones"]);
 
-// Safety: a live position may never leave the safe area or sit inside an enabled mask.
-// Inside a mask the point is pushed out to the nearest mask edge.
-export function safePos(s: StudioState, p: Vec2): Vec2 {
-  const [x0, y0, x1, y1] = s.safety.safeArea;
-  let x = clamp(p.x, x0, x1), y = clamp(p.y, y0, y1);
-  for (const m of s.safety.masks) {
-    if (!m.enabled) continue;
-    const [a, b, c, d] = m.rect;
-    if (x > a && x < c && y > b && y < d) {
-      const opts: [number, number, number][] = [[x - a, a, y], [c - x, c, y], [y - b, x, b], [d - y, x, d]];
-      const ok = opts.filter(([, nx, ny]) => nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1).sort((u, v) => u[0] - v[0]);
-      if (ok.length) { x = ok[0][1]; y = ok[0][2]; }
-    }
-  }
-  return { x, y };
-}
-const inMask = (s: StudioState, p: Vec2) =>
-  s.safety.masks.some((m) => m.enabled && p.x > m.rect[0] && p.x < m.rect[2] && p.y > m.rect[1] && p.y < m.rect[3]);
-// Rubber-band walls: inside a margin M before a wall, movement is compressed more and
-// more the further the finger pulls; the beam approaches the wall but never reaches or
-// crosses it. f(t) maps "raw distance from wall" to "shown distance from wall".
-const M = 0.12;
-const soft = (t: number) => (t >= M ? t : M * Math.exp((t - M) / M));
+// Masks and the safe area do not limit where a beam may be aimed: like a black cloth
+// they cover (blank) whatever part of the output falls on them. See StageView.
 
-export function blockMove(s: StudioState, from: Vec2, to: Vec2): Vec2 {
-  const [x0, y0, x1, y1] = s.safety.safeArea;
-  let x = to.x, y = to.y;
-  // safe area: each edge pushes back
-  if (x - x0 < M) x = x0 + soft(x - x0);
-  if (x1 - x < M) x = x1 - soft(x1 - x);
-  if (y - y0 < M) y = y0 + soft(y - y0);
-  if (y1 - y < M) y = y1 - soft(y1 - y);
-  // masks: the face on the side the beam is coming from pushes back
-  for (const m of s.safety.masks) {
-    if (!m.enabled) continue;
-    const [a, b, c, d] = m.rect;
-    const overlapY = y > b - M && y < d + M, overlapX = x > a - M && x < c + M;
-    if (from.x <= a && overlapY) { if (a - x < M) x = a - soft(a - x); }
-    else if (from.x >= c && overlapY) { if (x - c < M) x = c + soft(x - c); }
-    else if (from.y <= b && overlapX) { if (b - y < M) y = b - soft(b - y); }
-    else if (from.y >= d && overlapX) { if (y - d < M) y = d + soft(y - d); }
-  }
-  const q = { x, y };
-  return inMask(s, q) ? safePos(s, q) : q; // last-resort guarantee
-}
-
-// Apply walls to every laser that moved; lasers that did not move but now violate a
-// changed safety setting are pushed out to the nearest edge.
-const wallLasers = (prev: StudioState, next: StudioState): StudioState => ({ ...next, lasers: next.lasers.map((l) => {
-  const old = prev.lasers.find((x) => x.id === l.id)!;
-  const moved = old.pos.x !== l.pos.x || old.pos.y !== l.pos.y;
-  const q = moved ? blockMove(next, old.pos, l.pos) : safePos(next, l.pos);
-  return q.x === l.pos.x && q.y === l.pos.y ? l : { ...l, pos: q };
-}) });
 // BEYOND keeps one Live Control object per projection zone. Lasers sharing a zone are
 // driving the same object, so the last laser moved wins and the others show that value.
 function shareZones(s: StudioState, movedIds: number[]): StudioState {
@@ -175,7 +124,7 @@ export function reduce(s: StudioState, c: Command): StudioState {
   if (next === s) return s;
   if (ZONE_LIVE_CMDS.has(c.t) || c.t === "setSafety") {
     const moved = "ids" in c ? c.ids : c.t === "setLaserZones" ? [c.laser] : [];
-    return syncZoneLive(shareZones(wallLasers(s, next), moved), moved);
+    return syncZoneLive(shareZones(next, moved), moved);
   }
   return next;
 }

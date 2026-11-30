@@ -132,12 +132,25 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
       </div>
       <svg ref={svg} className="stage" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
         onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
-        <rect x="0" y="20" width="1000" height="520" className="stage-plane" />
-        {/* safe area + masks */}
-        {(() => { const [x0, y0, x1, y1] = s.safety.safeArea; const a = toSvg({ x: x0, y: y1 }), b = toSvg({ x: x1, y: y0 });
-          return <rect x={a.x} y={a.y} width={b.x - a.x} height={b.y - a.y} className="stage-safe" />; })()}
-        {s.safety.masks.filter((m) => m.enabled).map((m) => { const a = toSvg({ x: m.rect[0], y: m.rect[3] }), b = toSvg({ x: m.rect[2], y: m.rect[1] });
-          return <rect key={m.id} x={a.x} y={a.y} width={b.x - a.x} height={b.y - a.y} className="stage-mask" />; })}
+        {/* Masks are a black cloth: beams can go anywhere, but whatever falls outside the safe
+            area or on a mask is covered (not output). The covered part is drawn as a faint ghost. */}
+        {(() => {
+          const r = (x0: number, y0: number, x1: number, y1: number) => { const a = toSvg({ x: x0, y: y1 }), b = toSvg({ x: x1, y: y0 }); return { x: a.x, y: a.y, width: b.x - a.x, height: b.y - a.y }; };
+          const [sx0, sy0, sx1, sy1] = s.safety.safeArea;
+          return (
+            <>
+              <defs>
+                <mask id="cloth" maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
+                  <rect {...r(sx0, sy0, sx1, sy1)} fill="#fff" />
+                  {s.safety.masks.filter((m) => m.enabled).map((m) => <rect key={m.id} {...r(m.rect[0], m.rect[1], m.rect[2], m.rect[3])} fill="#000" />)}
+                </mask>
+              </defs>
+              <rect x="0" y="20" width="1000" height="520" className="stage-outside" />
+              <rect {...r(sx0, sy0, sx1, sy1)} className="stage-safe" />
+              {s.safety.masks.filter((m) => m.enabled).map((m) => <rect key={m.id} {...r(m.rect[0], m.rect[1], m.rect[2], m.rect[3])} className="stage-mask" />)}
+            </>
+          );
+        })()}
         {[-0.5, 0, 0.5].map((g) => <line key={g} x1={toSvg({ x: g, y: -1 }).x} x2={toSvg({ x: g, y: 1 }).x} y1="20" y2="540" className="grid" />)}
         {[-0.5, 0, 0.5].map((g) => <line key={`h${g}`} y1={toSvg({ x: 0, y: g }).y} y2={toSvg({ x: 0, y: g }).y} x1="0" x2="1000" className="grid" />)}
         {s.lasers.map((l, i) => {
@@ -146,11 +159,18 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
           const on = sel.includes(l.id);
           const c = `rgb(${l.color.r * 255},${l.color.g * 255},${l.color.b * 255})`;
           const out = s.safety.outputEnabled && !s.safety.blackout;
+          const shape = (cls: string, extra: Record<string, unknown> = {}) => (
+            <ellipse cx={p.x} cy={p.y} rx={Math.max(6, l.size.x * 60 * s.master.size)} ry={Math.max(6, l.size.y * 40 * s.master.size)}
+              fill="none" stroke={c} strokeWidth={on ? 3 : 2} className={cls} transform={`rotate(${-l.rotation} ${p.x} ${p.y})`} {...extra} />
+          );
           return (
             <g key={l.id}>
-              <line x1={o.x} y1={o.y} x2={p.x} y2={p.y} stroke={c} strokeOpacity={out ? 0.7 : 0.25} strokeWidth={on ? 3 : 1.5} />
-              <ellipse cx={p.x} cy={p.y} rx={Math.max(6, l.size.x * 60 * s.master.size)} ry={Math.max(6, l.size.y * 40 * s.master.size)}
-                fill="none" stroke={c} strokeWidth={on ? 3 : 2} opacity={out ? 1 : 0.45} transform={`rotate(${-l.rotation} ${p.x} ${p.y})`} />
+              <line x1={o.x} y1={o.y} x2={p.x} y2={p.y} stroke={c} strokeOpacity={0.3} strokeWidth={on ? 2 : 1} strokeDasharray="3 5" />
+              {shape("ghost")}
+              <g mask="url(#cloth)">
+                <line x1={(o.x + p.x) / 2} y1={(o.y + p.y) / 2} x2={p.x} y2={p.y} stroke={c} strokeOpacity={out ? 0.8 : 0.4} strokeWidth={on ? 3 : 1.5} />
+                {shape(out ? "lit" : "lit idle")}
+              </g>
               <circle cx={p.x} cy={p.y} r={on ? 7 : 4} className={on ? "aim on" : "aim"} />
               <g data-laser={l.id} className={`laser-ico ${on ? "on" : ""}`}
                 onPointerDown={(e) => { e.stopPropagation(); toggle(l.id, true); }}>
