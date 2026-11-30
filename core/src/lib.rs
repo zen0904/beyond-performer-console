@@ -78,6 +78,12 @@ pub enum TimelineAction {
     QuickSave,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ZonePoint {
+    pub x: f32,
+    pub y: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", content = "args", rename_all = "camelCase")]
 pub enum Command {
@@ -115,6 +121,17 @@ pub enum Command {
         zone: u32,
         key: String,
         value: f32,
+    },
+    SetZoneLive {
+        zone: u32,
+        key: String,
+        value: f32,
+    },
+    SetZoneMesh {
+        zone: u32,
+        cols: u32,
+        rows: u32,
+        points: Vec<ZonePoint>,
     },
     SetZoneMeshPoint {
         zone: u32,
@@ -179,7 +196,8 @@ impl Command {
             }
             Command::SetCueLiveControl { .. } => Feature::LiveCue,
             Command::SetZoneGeometry { .. } => Feature::ZoneGeometry,
-            Command::SetZoneMeshPoint { .. } => Feature::ZoneMesh,
+            Command::SetZoneLive { .. } => Feature::LiveZone,
+            Command::SetZoneMesh { .. } | Command::SetZoneMeshPoint { .. } => Feature::ZoneMesh,
             Command::SetProjector { .. } => Feature::Projector,
             Command::QuickFx { .. } => Feature::QuickFx,
             Command::Timeline(_) => Feature::Timeline,
@@ -304,6 +322,22 @@ impl Backend for MockBackend {
             }
             Command::SetZoneGeometry { zone, key, value } => {
                 set(format!("zone/{zone}/{key}"), *value, &mut out);
+            }
+            Command::SetZoneLive { zone, key, value } => {
+                set(format!("zone-live/{zone}/{key}"), *value, &mut out);
+            }
+            Command::SetZoneMesh {
+                zone,
+                cols,
+                rows,
+                points,
+            } => {
+                set(format!("zone/{zone}/mesh/cols"), *cols as f32, &mut out);
+                set(format!("zone/{zone}/mesh/rows"), *rows as f32, &mut out);
+                for (i, point) in points.iter().enumerate() {
+                    set(format!("zone/{zone}/mesh/{i}/x"), point.x, &mut out);
+                    set(format!("zone/{zone}/mesh/{i}/y"), point.y, &mut out);
+                }
             }
             Command::SetZoneMeshPoint {
                 zone,

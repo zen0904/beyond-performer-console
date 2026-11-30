@@ -7,6 +7,7 @@ use crate::{
     osc::{OscArg, OscClient, OscMessage},
     pangoscript::TalkClient,
     Backend, Capability, Command, CueAction, CueMode, Feature, Feedback, SendError, TimelineAction,
+    ZonePoint,
 };
 
 #[derive(Clone, Debug)]
@@ -338,6 +339,30 @@ impl BeyondBackend {
         )
     }
 
+    fn set_zone_live(&self, logical_zone: u32, key: &str, value: f32) -> Result<(), SendError> {
+        if key.eq_ignore_ascii_case("speed") {
+            return Err(SendError::Transport(
+                "BEYOND 5.6 public Zone Live Control has no playback-speed setter; use Master/Cue speed instead"
+                    .into(),
+            ));
+        }
+        self.set_live_attr_for_zone(self.zone_index(logical_zone), key, value)
+    }
+
+    fn set_zone_mesh(
+        &mut self,
+        logical_zone: u32,
+        cols: u32,
+        rows: u32,
+        points: &[ZonePoint],
+    ) -> Result<(), SendError> {
+        let commands = zone_mesh_commands(self.zone_index(logical_zone) + 1, cols, rows, points)?;
+        for command in commands {
+            self.talk_command(&command)?;
+        }
+        Ok(())
+    }
+
     fn set_zone_geometry(&self, logical_zone: u32, key: &str, value: f32) -> Result<(), SendError> {
         let zone = self.zone_index(logical_zone);
         self.send_osc("/beyond/zonesetup/zone", vec![OscArg::Float(zone as f32)])?;
@@ -496,6 +521,17 @@ impl Backend for BeyondBackend {
             Command::SetZoneGeometry { zone, key, value } => {
                 self.set_zone_geometry(*zone, key, *value)?;
             }
+            Command::SetZoneLive { zone, key, value } => {
+                self.set_zone_live(*zone, key, *value)?;
+            }
+            Command::SetZoneMesh {
+                zone,
+                cols,
+                rows,
+                points,
+            } => {
+                self.set_zone_mesh(*zone, *cols, *rows, points)?;
+            }
             Command::SetZoneMeshPoint {
                 zone,
                 col,
@@ -588,6 +624,44 @@ impl Backend for BeyondBackend {
         }
         Ok(Vec::new())
     }
+}
+
+fn zone_mesh_commands(
+    beyond_zone_one_based: u32,
+    cols: u32,
+    rows: u32,
+    points: &[ZonePoint],
+) -> Result<Vec<String>, SendError> {
+    if cols < 2 || rows < 2 {
+        return Err(SendError::Transport(
+            "Zone Mesh must be at least 2x2".into(),
+        ));
+    }
+    let expected = cols
+        .checked_mul(rows)
+        .ok_or_else(|| SendError::Transport("Zone Mesh dimensions overflow".into()))?
+        as usize;
+    if points.len() != expected {
+        return Err(SendError::Transport(format!(
+            "Zone Mesh point count mismatch: {cols}x{rows} requires {expected}, got {}",
+            points.len()
+        )));
+    }
+
+    let mut commands = Vec::with_capacity(points.len());
+    for row in 0..rows {
+        for col in 0..cols {
+            let point = points[(row * cols + col) as usize];
+            let x = point.x.clamp(-1.0, 1.0) * 32767.0;
+            let y = point.y.clamp(-1.0, 1.0) * 32767.0;
+            commands.push(format!(
+                "SetZoneMeshPointPos {beyond_zone_one_based},{},{},{x},{y}",
+                col + 1,
+                row + 1
+            ));
+        }
+    }
+    Ok(commands)
 }
 
 fn io_err(e: io::Error) -> SendError {
@@ -882,12 +956,66 @@ mod tests {
     }
 
     #[test]
+    fn zone_mesh_bulk_formats_existing_grid_points_in_row_major_order() {
+        let points = vec![
+            ZonePoint { x: -1.0, y: -1.0 },
+            ZonePoint { x: 1.0, y: -1.0 },
+            ZonePoint { x: -1.0, y: 1.0 },
+            ZonePoint { x: 1.0, y: 1.0 },
+        ];
+        let commands = zone_mesh_commands(3, 2, 2, &points).unwrap();
+        assert_eq!(commands.len(), 4);
+        assert_eq!(commands[0], "SetZoneMeshPointPos 3,1,1,-32767,-32767");
+        assert_eq!(commands[3], "SetZoneMeshPointPos 3,2,2,32767,32767");
+    }
+
+    #[test]
+    fn zone_mesh_bulk_rejects_dimension_mismatch() {
+        let err = zone_mesh_commands(1, 3, 3, &[ZonePoint { x: 0.0, y: 0.0 }; 4]).unwrap_err();
+        assert!(matches!(err, SendError::Transport(_)));
+    }
+
+    #[test]
     fn studio_zone_geometry_units_convert_to_beyond_ugc_units() {
         assert_eq!(zone_geometry_value("sizeX", 1.0).unwrap(), 100.0);
         assert_eq!(zone_geometry_value("sizeY", 0.5).unwrap(), 50.0);
         assert_eq!(zone_geometry_value("posX", -0.25).unwrap(), -25.0);
         assert_eq!(zone_geometry_value("keystoneY", 0.4).unwrap(), 40.0);
         assert_eq!(zone_geometry_value("rotation", 90.0).unwrap(), 90.0);
+    }
+
+    #[test]
+    fn direct_zone_live_uses_zone_address_and_rejects_fake_speed_mapping() {
+        let rx = UdpSocket::bind("127.0.0.1:0").unwrap();
+        rx.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut cfg = BeyondConfig::default();
+        cfg.host = "127.0.0.1".into();
+        cfg.osc_port = rx.local_addr().unwrap().port();
+        cfg.local_osc_port = 0;
+
+        let mut backend = BeyondBackend::connect(cfg).unwrap();
+        backend
+            .send(&Command::SetZoneLive {
+                zone: 2,
+                key: "brightness".into(),
+                value: 0.8,
+            })
+            .unwrap();
+
+        let mut buf = [0u8; 256];
+        let (n, _) = rx.recv_from(&mut buf).unwrap();
+        let msg = decode_message(&buf[..n]).unwrap();
+        assert_eq!(msg.address, "/beyond/zone/1/livecontrol/brightness");
+        assert_eq!(msg.args, vec![OscArg::Float(80.0)]);
+
+        let error = backend
+            .send(&Command::SetZoneLive {
+                zone: 2,
+                key: "speed".into(),
+                value: 1.2,
+            })
+            .unwrap_err();
+        assert!(matches!(error, SendError::Transport(_)));
     }
 
     #[test]
