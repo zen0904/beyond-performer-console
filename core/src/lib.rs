@@ -9,6 +9,7 @@ pub mod native_sdk;
 pub mod osc;
 pub mod pangoscript;
 pub mod programmer;
+pub mod projector;
 pub mod safety;
 pub mod sdk;
 pub mod showfile;

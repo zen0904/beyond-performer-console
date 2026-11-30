@@ -15,6 +15,7 @@ use beyond_studio_core::{
     programmer::{
         LaserChange, ProgrammerCommand, ProgrammerEngine, ProgrammerResult, ProgrammerState,
     },
+    projector::{projector_patch_commands, ProjectorPatch},
     safety::SafetyGeometry,
     showfile::{load_show, save_show},
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
@@ -122,6 +123,11 @@ enum ClientPacket {
         r: f32,
         g: f32,
         b: f32,
+    },
+    ProjectorPatch {
+        request_id: String,
+        id: u32,
+        patch: ProjectorPatch,
     },
     StreamFrame {
         request_id: String,
@@ -1596,6 +1602,29 @@ fn handle_packet(
             }),
             Err(e) => Some(error_packet(Some(request_id), e.to_string())),
         },
+        ClientPacket::ProjectorPatch {
+            request_id,
+            id,
+            patch,
+        } => {
+            let commands = match projector_patch_commands(id, &patch) {
+                Ok(commands) => commands,
+                Err(e) => return Some(error_packet(Some(request_id), e.to_string())),
+            };
+            let mut backend = backend.lock().unwrap();
+            for command in &commands {
+                if let Err(e) = backend.send(command) {
+                    return Some(error_packet(
+                        Some(request_id),
+                        format!("projector patch failed: {e:?}"),
+                    ));
+                }
+            }
+            Some(ServerPacket::Ack {
+                protocol: PROTOCOL,
+                request_id: Some(request_id),
+            })
+        }
         ClientPacket::SdkStatus { request_id } => match sdk.lock().unwrap().as_ref() {
             Some(runtime) => Some(runtime.status_packet(request_id)),
             None => Some(ServerPacket::SdkStatus {
