@@ -4,6 +4,7 @@ use beyond_studio_core::{
     bam::BamMap,
     framegen::{FrameSettings, ShapeObj},
     fx::FxNode,
+    showfile::{load_show, save_show},
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
 };
 use serde::{Deserialize, Serialize};
@@ -93,6 +94,15 @@ enum ClientPacket {
         request_id: String,
         image_name: String,
     },
+    SaveShow {
+        request_id: String,
+        path: String,
+        state: serde_json::Value,
+    },
+    LoadShow {
+        request_id: String,
+        path: String,
+    },
     Capabilities {
         #[serde(default)]
         request_id: Option<String>,
@@ -159,6 +169,19 @@ enum ServerPacket {
         timeline_duration_ms: Option<i32>,
         timeline_online: Option<bool>,
         error: Option<String>,
+    },
+    ShowSaved {
+        protocol: &'static str,
+        request_id: String,
+        path: String,
+        saved_at_unix_ms: u128,
+    },
+    ShowLoaded {
+        protocol: &'static str,
+        request_id: String,
+        path: String,
+        saved_at_unix_ms: u128,
+        state: serde_json::Value,
     },
     Capabilities {
         protocol: &'static str,
@@ -826,6 +849,35 @@ fn handle_packet(
                 )),
             }
         }
+        ClientPacket::SaveShow {
+            request_id,
+            path,
+            state,
+        } => match save_show(&path, state) {
+            Ok(show) => Some(ServerPacket::ShowSaved {
+                protocol: PROTOCOL,
+                request_id,
+                path,
+                saved_at_unix_ms: show.saved_at_unix_ms,
+            }),
+            Err(e) => Some(error_packet(
+                Some(request_id),
+                format!("save show failed: {e}"),
+            )),
+        },
+        ClientPacket::LoadShow { request_id, path } => match load_show(&path) {
+            Ok(show) => Some(ServerPacket::ShowLoaded {
+                protocol: PROTOCOL,
+                request_id,
+                path,
+                saved_at_unix_ms: show.saved_at_unix_ms,
+                state: show.state,
+            }),
+            Err(e) => Some(error_packet(
+                Some(request_id),
+                format!("load show failed: {e}"),
+            )),
+        },
         ClientPacket::Capabilities { request_id } => Some(ServerPacket::Capabilities {
             protocol: PROTOCOL,
             request_id,
@@ -897,7 +949,9 @@ fn capabilities(backend: &BeyondBackend, sdk_enabled: bool) -> Vec<CapabilityIte
         .iter()
         .copied()
         .map(|feature| {
-            let capability = if matches!(
+            let capability = if feature == Feature::Workspace {
+                Capability::Supported
+            } else if matches!(
                 feature,
                 Feature::ShapeEditor | Feature::FxEditor | Feature::Bam | Feature::Timecode
             ) && sdk_enabled
