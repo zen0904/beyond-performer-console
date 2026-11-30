@@ -257,16 +257,26 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
 
 const CUE_SWATCH = ["#ff3b3b", "#ffb020", "#f4e04d", "#3ddc6a", "#2fd2e0", "#3b7bff", "#a35bff", "#ff4fd8", "#ffffff"];
 
-function NativeFrameVectors({ frame, selected, onSelect }: {
+function NativeFrameVectors({ frame, selected, onSelect, preview, onDrag, onDrop, onCancel }: {
   frame: NativeCueVectorFrame;
   selected: number;
   onSelect: (index: number) => void;
+  preview?: { x: number; y: number };
+  onDrag: (index: number, x: number, y: number) => void;
+  onDrop: (index: number, x: number, y: number) => void;
+  onCancel: () => void;
 }) {
-  const p = frame.points[selected - 1];
-  const selectPoint = (event: React.PointerEvent<SVGSVGElement>) => {
+  const dragging = useRef<{ index: number; startX: number; startY: number; moved: boolean } | null>(null);
+  const locate = (event: React.PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect();
-    const x = (event.clientX - bounds.left) / bounds.width * 16384 - 8192;
-    const y = 8192 - (event.clientY - bounds.top) / bounds.height * 16384;
+    const toNative = (v: number) => Math.max(-8000, Math.min(7999.75, v));
+    const x = toNative((event.clientX - bounds.left) / bounds.width * 16384 - 8192);
+    const y = toNative(8192 - (event.clientY - bounds.top) / bounds.height * 16384);
+    return { x: Math.round(x * 4.096) / 4.096, y: Math.round(y * 4.096) / 4.096 };
+  };
+  const down = (event: React.PointerEvent<SVGSVGElement>) => {
+    if (!frame.points.length) return;
+    const { x, y } = locate(event);
     let nearest = 0;
     let distance = Infinity;
     frame.points.forEach((point, index) => {
@@ -276,19 +286,46 @@ function NativeFrameVectors({ frame, selected, onSelect }: {
       if (d < distance) { distance = d; nearest = index; }
     });
     onSelect(nearest + 1);
+    dragging.current = { index: nearest + 1, startX: event.clientX, startY: event.clientY, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
   };
+  const move = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragging.current;
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 4) return;
+    drag.moved = true;
+    const { x, y } = locate(event);
+    onDrag(drag.index, x, y);
+  };
+  const up = (event: React.PointerEvent<SVGSVGElement>) => {
+    const drag = dragging.current;
+    dragging.current = null;
+    if (!drag) return;
+    if (drag.moved) {
+      const { x, y } = locate(event);
+      onDrop(drag.index, x, y);
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+  const cancel = () => { dragging.current = null; onCancel(); };
+  const selectedPoint = frame.points[selected - 1];
+  const marker = selectedPoint ? (preview ?? selectedPoint) : undefined;
   return <svg className="native-vector-canvas" viewBox="-8192 -8192 16384 16384"
-    aria-label="Native BEYOND Frame vectors, tap to select point"
-    onPointerDown={selectPoint}>
+    aria-label="Native BEYOND Frame vectors, drag to move selected point"
+    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel}>
     <line x1={-8192} y1={0} x2={8192} y2={0} stroke="#303030" strokeWidth={15} />
     <line x1={0} y1={-8192} x2={0} y2={8192} stroke="#303030" strokeWidth={15} />
     {frame.points.map((point, index) => {
       if (!index || point.blanked) return null;
-      const prev = frame.points[index - 1];
-      return <line key={index} x1={prev.x} y1={-prev.y} x2={point.x} y2={-point.y}
-        stroke={`rgb(${point.r},${point.g},${point.b})`} strokeWidth={27} strokeLinecap="round" />;
+      const previous = frame.points[index - 1];
+      const from = preview && index === selected ? preview : previous;
+      const to = preview && index + 1 === selected ? preview : point;
+      return <line key={index} x1={from.x} y1={-from.y} x2={to.x} y2={-to.y}
+        stroke={"rgb(" + point.r + "," + point.g + "," + point.b + ")"} strokeWidth={27} strokeLinecap="round" />;
     })}
-    {p && <circle cx={p.x} cy={-p.y} r={100} fill="none"
+    {marker && <circle cx={marker.x} cy={-marker.y} r={100} fill="none"
       stroke="#70d5ff" strokeWidth={33} />}
   </svg>;
 }
@@ -303,6 +340,21 @@ function NativeCuePointEditor({ s, send, cue }: {
     && s.nativeCueVectors.slot === cue.slot ? s.nativeCueVectors : undefined;
   const frame = vectors?.frames.find((f) => f.index === frameIndex);
   const point = frame?.points[pointIndex - 1];
+  const [draggingPoint, setDraggingPoint] = useState<number | null>(null);
+  const insertedSelection = useRef<number | null>(null);
+  const changePoint = (index: number, x: number, y: number) => {
+    send({ t: "setNativeCuePoint", page: cue.page, slot: cue.slot, frame: frameIndex, point: index, x, y });
+    setDraggingPoint(null);
+  };
+  useEffect(() => {
+    if (!frame) return;
+    if (insertedSelection.current !== null && frame.pointCount >= insertedSelection.current) {
+      setPointIndex(insertedSelection.current);
+      insertedSelection.current = null;
+    } else if (pointIndex > frame.pointCount) {
+      setPointIndex(Math.max(1, frame.pointCount));
+    }
+  }, [frame?.pointCount, pointIndex]);
   useEffect(() => {
     send({ t: "loadNativeCuePoints", page: cue.page, slot: cue.slot });
   }, [cue.page, cue.slot]);
@@ -336,7 +388,17 @@ function NativeCuePointEditor({ s, send, cue }: {
             onChange={(e) => setPointIndex(Math.max(1, Math.min(frame?.pointCount ?? 1, Number(e.target.value) || 1)))} />
         </label>
       </div>
-      {frame && <NativeFrameVectors frame={frame} selected={pointIndex} onSelect={setPointIndex} />}
+      {frame && <NativeFrameVectors frame={frame} selected={pointIndex} onSelect={setPointIndex}
+        preview={draggingPoint === pointIndex ? { x: Number(draft.x), y: Number(draft.y) } : undefined}
+        onDrag={(index, x, y) => {
+          setDraggingPoint(index);
+          setDraft((d) => ({ ...d, x: String(x), y: String(y) }));
+        }}
+        onDrop={changePoint}
+        onCancel={() => {
+          setDraggingPoint(null);
+          if (point) setDraft((d) => ({ ...d, x: String(point.x), y: String(point.y) }));
+        }} />}
       {point && <div className="ce-grid native-point-fields">
         {(["x", "y", "z", "r", "g", "b"] as const).map(numeric)}
         <label>Blanked
@@ -350,6 +412,14 @@ function NativeCuePointEditor({ s, send, cue }: {
           r: Number(draft.r), g: Number(draft.g), b: Number(draft.b),
           blanked: draft.blanked,
         })}>Write point into BEYOND Cue</Btn>
+        <Btn onClick={() => {
+          insertedSelection.current = pointIndex + 1;
+          send({ t: "insertNativeCuePoint", page: cue.page, slot: cue.slot, frame: frameIndex, point: pointIndex });
+        }}>Insert point after</Btn>
+        <Btn onClick={() => {
+          send({ t: "deleteNativeCuePoint", page: cue.page, slot: cue.slot, frame: frameIndex, point: pointIndex });
+          setPointIndex(Math.max(1, Math.min(frame.pointCount - 1, pointIndex)));
+        }}>Delete point</Btn>
       </div>}
       <span className="muted">{vectors.frames.length} native Frames · {vectors.frames.reduce((total, f) => total + f.pointCount, 0)} native points</span>
     </>}

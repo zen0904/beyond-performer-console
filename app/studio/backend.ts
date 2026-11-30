@@ -26,6 +26,7 @@ export type Command =
   | { t: "setNativeCuePoint"; page: number; slot: number; frame: number; point: number;
       x?: number; y?: number; z?: number;
       r?: number; g?: number; b?: number; blanked?: boolean }
+  | { t: "insertNativeCuePoint" | "deleteNativeCuePoint"; page: number; slot: number; frame: number; point: number }
   | { t: "setCueMode"; mode: "single" | "multi" }
   | { t: "setShapes"; shapes: ShapeObj[] }
   | { t: "setFrame"; key: string; value: number }
@@ -162,7 +163,9 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "previewNativeCueFrame":
     case "saveNativeWorkspace":
     case "loadNativeCuePoints":
-    case "setNativeCuePoint": return s;
+    case "setNativeCuePoint":
+    case "insertNativeCuePoint":
+    case "deleteNativeCuePoint": return s;
     case "selectLasers": return { ...s, selection: [...new Set(c.ids)] };
     case "saveGroup":
       return { ...s, groups: [...s.groups, { id: `g${Date.now()}`, name: c.name, members: c.members }] };

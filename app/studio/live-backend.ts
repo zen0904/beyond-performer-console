@@ -791,10 +791,12 @@ export class LiveBackend implements Backend {
         }
         return;
       }
+      case "insertNativeCuePoint":
+      case "deleteNativeCuePoint":
       case "setNativeCuePoint": {
         const { t: _t, ...point } = cmd;
         try {
-          await this.request("setNativeCuePoint", point);
+          await this.request(cmd.t, point);
           const packet = await this.request("queryNativeCueRawFrames", {
             page: cmd.page, slot: cmd.slot,
           }, "nativeCueRawFrames");

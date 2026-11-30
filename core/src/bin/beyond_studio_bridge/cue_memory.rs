@@ -19,7 +19,7 @@ pub struct NativePointXY {
     pub y: f64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativePoint {
     pub x: f64,
@@ -179,6 +179,16 @@ pub fn read_native_raw_cue(_page: u32, _slot: u32) -> Result<NativeRawCue, Strin
 pub fn set_native_cue_point(
     _page: u32, _slot: u32, _frame: u32, _point: u32, _edit: NativePointEdit
 ) -> Result<(), String> {
+    Err("Native Cue point editing requires Windows BEYOND".into())
+}
+
+#[cfg(not(windows))]
+pub fn insert_native_cue_point(_page: u32, _slot: u32, _frame: u32, _point: u32) -> Result<(), String> {
+    Err("Native Cue point editing requires Windows BEYOND".into())
+}
+
+#[cfg(not(windows))]
+pub fn delete_native_cue_point(_page: u32, _slot: u32, _frame: u32, _point: u32) -> Result<(), String> {
     Err("Native Cue point editing requires Windows BEYOND".into())
 }
 
@@ -651,12 +661,28 @@ mod windows {
         Err("BEYOND did not complete a Workspace file save on disk".into())
     }
 
+    enum PointChange { Update(NativePointEdit), InsertAfter, Delete }
+
     pub fn set_native_cue_point(
-        page: u32,
-        slot: u32,
-        frame_index: u32,
-        point_index: u32,
-        edit: NativePointEdit,
+        page: u32, slot: u32, frame_index: u32, point_index: u32, edit: NativePointEdit
+    ) -> Result<(), String> {
+        mutate_native_cue_point(page, slot, frame_index, point_index, PointChange::Update(edit))
+    }
+
+    pub fn insert_native_cue_point(
+        page: u32, slot: u32, frame_index: u32, point_index: u32
+    ) -> Result<(), String> {
+        mutate_native_cue_point(page, slot, frame_index, point_index, PointChange::InsertAfter)
+    }
+
+    pub fn delete_native_cue_point(
+        page: u32, slot: u32, frame_index: u32, point_index: u32
+    ) -> Result<(), String> {
+        mutate_native_cue_point(page, slot, frame_index, point_index, PointChange::Delete)
+    }
+
+    fn mutate_native_cue_point(
+        page: u32, slot: u32, frame_index: u32, point_index: u32, change: PointChange
     ) -> Result<(), String> {
         let pid = beyond_pid()?;
         let handle = unsafe { OpenProcess(0x043a, 0, pid) };
@@ -707,36 +733,59 @@ mod windows {
             return Err("Cannot read the complete original Frame".into());
         }
         let mut points = decode_pangolin_0x65(&original, count)?;
-        let edited = &mut points[(point_index - 1) as usize];
-        if let Some(x) = edit.x { edited.x = x; }
-        if let Some(y) = edit.y { edited.y = y; }
-        if let Some(z) = edit.z { edited.z = z; }
-        if let Some(r) = edit.r { edited.r = r; }
-        if let Some(g) = edit.g { edited.g = g; }
-        if let Some(b) = edit.b { edited.b = b; }
-        if let Some(blanked) = edit.blanked { edited.blanked = blanked; }
-        // Keep native Delphi-owned memory: never swap its pointer for a buffer
-        // allocated by Windows rather than BEYOND's own memory manager.
+        let index = (point_index - 1) as usize;
+        match change {
+            PointChange::Update(edit) => {
+                let edited = &mut points[index];
+                if let Some(x) = edit.x { edited.x = x; }
+                if let Some(y) = edit.y { edited.y = y; }
+                if let Some(z) = edit.z { edited.z = z; }
+                if let Some(r) = edit.r { edited.r = r; }
+                if let Some(g) = edit.g { edited.g = g; }
+                if let Some(b) = edit.b { edited.b = b; }
+                if let Some(blanked) = edit.blanked { edited.blanked = blanked; }
+            }
+            PointChange::InsertAfter => {
+                if count >= 8192 { return Err("Native Frame point capacity reached".into()); }
+                let copy = points[index].clone();
+                points.insert(index + 1, copy);
+            }
+            PointChange::Delete => {
+                if count <= 1 { return Err("Cannot remove the only Frame point".into()); }
+                points.remove(index);
+            }
+        }
+        let next_count: u32 = points.len().try_into()
+            .map_err(|_| "Native Frame point count invalid".to_owned())?;
         let encoded = encode_pangolin_0x65(&points, &original)?;
-        if encoded == original {
+        if encoded == original && next_count == count {
             return Ok(());
         }
         let new_len: u32 = encoded.len().try_into()
             .map_err(|_| "BEYOND Frame length exceeds native FSize".to_owned())?;
+        // ReallocMem keeps FData owned by BEYOND's Delphi memory manager.
         let destination = if encoded.len() > original.len() {
             native_realloc_frame(&process, frame, encoded.len())?
         } else {
             data
         };
-        if let Err(error) = write(&process, destination, &encoded) {
+        let mut next_meta = [0u8; 8];
+        next_meta[..4].copy_from_slice(&next_count.to_le_bytes());
+        next_meta[4..].copy_from_slice(&new_len.to_le_bytes());
+        let mut prior_meta = [0u8; 8];
+        prior_meta[..4].copy_from_slice(&count.to_le_bytes());
+        prior_meta[4..].copy_from_slice(&(length as u32).to_le_bytes());
+        let update = (|| {
+            write(&process, destination, &encoded)?;
+            if next_meta != prior_meta {
+                write(&process, frame + 0xd0, &next_meta)?;
+            }
+            Ok::<(), String>(())
+        })();
+        if let Err(error) = update {
+            let _ = write(&process, frame + 0xd0, &prior_meta);
             let _ = write(&process, destination, &original);
             return Err(error);
-        }
-        if encoded.len() != length {
-            if let Err(error) = write(&process, frame + 0xd4, &new_len.to_le_bytes()) {
-                let _ = write(&process, destination, &original);
-                return Err(error);
-            }
         }
         Ok(())
     }
@@ -828,4 +877,7 @@ mod windows {
 }
 
 #[cfg(windows)]
-pub use windows::{read_native_raw_cue, save_native_workspace, set_native_cue_point};
+pub use windows::{
+    delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
+    save_native_workspace, set_native_cue_point,
+};

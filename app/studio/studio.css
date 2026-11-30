@@ -431,7 +431,7 @@ button.st.out.on{box-shadow:none}
 .laser-btn.prog::before{content:"";position:absolute;left:4px;top:4px;width:6px;height:6px;background:#ff5a5a}
 /* cue editor */
 .cue-editor{min-width:min(620px, calc(100vw - 20px));max-width:min(820px, calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow-y:auto}
-.native-vector-canvas{display:block;width:min(320px, 100%);height:320px;max-height:40vh;aspect-ratio:1;margin:8px auto;background:#050505;border:1px solid var(--line2);touch-action:manipulation;cursor:crosshair}
+.native-vector-canvas{display:block;width:min(320px, 100%);height:320px;max-height:40vh;aspect-ratio:1;margin:8px auto;background:#050505;border:1px solid var(--line2);touch-action:none;cursor:crosshair}
 .ce-grid.native-point-fields{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:6px}
 .ce-grid.native-point-fields label{display:flex;flex-direction:column;align-items:stretch;gap:2px;font-size:.9em}
 .ce-grid.native-point-fields label input{width:100%!important;margin:0!important;min-width:0}
