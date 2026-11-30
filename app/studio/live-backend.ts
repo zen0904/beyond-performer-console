@@ -190,6 +190,20 @@ export class LiveBackend implements Backend {
       let p: Packet;
       try { p = JSON.parse(ev.data as string) as Packet; } catch { return; }
       if (p.type === "feedback") { this.onFeedback(p); return; }
+      if (p.type === "nativeCuePlayers" && Array.isArray(p.activePlayers)) {
+        const playing = new Set(p.activePlayers
+          .filter((item): item is { page: number; slot: number } =>
+            item != null && typeof item.page === "number" && typeof item.slot === "number")
+          .map((item) => item.page + ":" + item.slot));
+        const cues = this.state.cues.map((cue) => {
+          const running = playing.has(cue.page + ":" + cue.slot);
+          return cue.running === running ? cue : { ...cue, running };
+        });
+        if (cues.some((cue, i) => cue !== this.state.cues[i])) {
+          this.emit({ ...this.state, cues });
+        }
+        return;
+      }
       if (p.type === "midi" && Array.isArray(p.midi)) {
         this.onMidi(p.midi as number[]);
         return;

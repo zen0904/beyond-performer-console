@@ -276,3 +276,51 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
         active_players,
     })
 }
+
+/// Forward MoboLaser's native Cue-player change events over the bridge's
+/// existing subscriber broadcast. This is push feedback, independent of the
+/// periodic thumbnail snapshot requests.
+pub fn listen_cueplayers<F>(host: &str, mut forward: F) -> Result<(), String>
+where
+    F: FnMut(Vec<NativeCuePlayer>),
+{
+    let mut ws = connect_native(host)?;
+    request(&mut ws, json!({"Cmd":"cueplayers"}))?;
+    loop {
+        match ws.read() {
+            Ok(Message::Text(raw)) => {
+                let Ok(packet) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                if packet["topic"] != "cueplayers" {
+                    continue;
+                }
+                let Some(players) = packet["active"].as_array() else {
+                    continue;
+                };
+                forward(
+                    players
+                        .iter()
+                        .filter_map(|player| {
+                            Some(NativeCuePlayer {
+                                page: player["page"].as_u64()? as u32 + 1,
+                                slot: player["cue"].as_u64()? as u32 + 1,
+                            })
+                        })
+                        .collect(),
+                );
+            }
+            Ok(Message::Ping(bytes)) => {
+                ws.send(Message::Pong(bytes)).map_err(|e| e.to_string())?;
+            }
+            Ok(Message::Close(_)) => return Err("MoboLaser cue player socket closed".into()),
+            Err(Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) => {}
+            Err(e) => return Err(format!("MoboLaser Cue players: {e}")),
+            _ => {}
+        }
+    }
+}

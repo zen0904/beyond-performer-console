@@ -306,6 +306,10 @@ enum ServerPacket {
         zone: u32,
         destinations: Vec<String>,
     },
+    NativeCuePlayers {
+        protocol: &'static str,
+        active_players: Vec<cue_mobo::NativeCuePlayer>,
+    },
     NativeCueThumbnails {
         protocol: &'static str,
         request_id: String,
@@ -1325,6 +1329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let subscribers: Subscribers = Arc::new(Mutex::new(Vec::new()));
     spawn_feedback_pump(backend.clone(), subscribers.clone());
     spawn_render_pump(sdk.clone(), subscribers.clone());
+    spawn_cueplayers_pump(beyond_host.clone(), subscribers.clone());
     #[cfg(windows)]
     midi_feedback::spawn(subscribers.clone());
 
@@ -2202,6 +2207,23 @@ fn spawn_feedback_pump(backend: SharedBackend, subscribers: Subscribers) {
                 .retain(|tx| tx.send(payload.clone()).is_ok());
         }
         thread::sleep(Duration::from_millis(15));
+    });
+}
+
+fn spawn_cueplayers_pump(host: String, subscribers: Subscribers) {
+    thread::spawn(move || loop {
+        if let Err(error) = cue_mobo::listen_cueplayers(&host, |active_players| {
+            let packet = ServerPacket::NativeCuePlayers {
+                protocol: PROTOCOL,
+                active_players,
+            };
+            if let Ok(payload) = serde_json::to_string(&packet) {
+                subscribers.lock().unwrap().retain(|tx| tx.send(payload.clone()).is_ok());
+            }
+        }) {
+            eprintln!("MoboLaser native Cue feedback: {error}");
+        }
+        thread::sleep(Duration::from_millis(700));
     });
 }
 
