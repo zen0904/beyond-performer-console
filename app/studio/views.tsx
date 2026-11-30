@@ -818,6 +818,16 @@ export function ZonePage({ s, send, be }: P) {
           {!users.length && <span className="tag">No laser uses this zone</span>}
           {projs.some((p) => !p.online) && <span className="tag warn-tag">Some output projectors are offline</span>}
         </div>
+        {be.name === "Windows / BEYOND native" && <div className="panel">
+          <div className="tool-title">BEYOND native Beam Attenuation Map</div>
+          <Btn onClick={() => send({ t: "queryZoneBam", zone: zid })}>Read native BAM</Btn>
+          {z.nativeBam && <>
+            <div className="muted">Native BAM: {z.nativeBam.enabled === null ? "State unavailable" : z.nativeBam.enabled ? "Enabled" : "Disabled"}</div>
+            <div className="muted">Cursor: {z.nativeBam.cursorEnabled === null ? "Unknown" : z.nativeBam.cursorEnabled ? "Enabled" : "Disabled"} · Apply BAM: {z.nativeBam.applyToCursor === null ? "Unknown" : z.nativeBam.applyToCursor ? "Yes" : "No"}</div>
+            <div className="muted">Operation order: {z.nativeBam.bamAfterGeometry
+              ? "BAM after geometric correction" : "Geometric correction after BAM"}</div>
+          </>}
+        </div>}
         {z.nativeReadback && <div className="panel">
           <div className="tool-title">BEYOND Zone Object Tree · readback</div>
           <div className="muted">Size X / Y: {z.nativeReadback.sizeX ?? "—"} / {z.nativeReadback.sizeY ?? "—"}</div>

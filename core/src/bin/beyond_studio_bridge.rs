@@ -147,6 +147,10 @@ enum ClientPacket {
         zone: u32,
         projector_index: u32,
     },
+    QueryNativeZoneBam {
+        request_id: String,
+        zone: u32,
+    },
     QueryNativeZoneDistribution {
         request_id: String,
         zone: u32,
@@ -339,6 +343,15 @@ enum ServerPacket {
     Feedback {
         protocol: &'static str,
         items: Vec<beyond_studio_core::beyond::OscFeedback>,
+    },
+    NativeZoneBam {
+        protocol: &'static str,
+        request_id: String,
+        zone: u32,
+        enabled: Option<bool>,
+        apply_to_cursor: Option<bool>,
+        cursor_enabled: Option<bool>,
+        bam_after_geometry: bool,
     },
     NativeZoneDistribution {
         protocol: &'static str,
@@ -1737,6 +1750,29 @@ fn handle_packet(
                     protocol: PROTOCOL, request_id: Some(request_id),
                 }),
                 Err(error) => Some(error_packet(Some(request_id), error)),
+            }
+        }
+        ClientPacket::QueryNativeZoneBam { request_id, zone } => {
+            #[cfg(windows)]
+            let result = zone_ui::read_native_bam(zone, || {
+                backend.lock().unwrap().open_projection_zones_dialog()
+                    .map_err(|e| format!("{e:?}"))
+            });
+            #[cfg(not(windows))]
+            let result: Result<(Option<bool>, Option<bool>, Option<bool>, bool), String> =
+                Err("Native Zone BAM readback requires Windows BEYOND".into());
+            match result {
+                Ok((enabled, apply_to_cursor, cursor_enabled, bam_after_geometry)) =>
+                    Some(ServerPacket::NativeZoneBam {
+                        protocol: PROTOCOL,
+                        request_id,
+                        zone,
+                        enabled,
+                        apply_to_cursor,
+                        cursor_enabled,
+                        bam_after_geometry,
+                    }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
         ClientPacket::QueryNativeZoneDistribution { request_id, zone } => {

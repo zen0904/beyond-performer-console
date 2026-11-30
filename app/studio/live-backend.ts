@@ -991,6 +991,19 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
+      case "queryZoneBam": {
+        const packet = await this.request("queryNativeZoneBam",
+          { zone: cmd.zone }, "nativeZoneBam");
+        this.emit({ ...this.state, zones: this.state.zones.map((zone) =>
+          zone.id === cmd.zone ? { ...zone, nativeBam: {
+            enabled: typeof packet.enabled === "boolean" ? packet.enabled : null,
+            applyToCursor: typeof packet.applyToCursor === "boolean" ? packet.applyToCursor : null,
+            cursorEnabled: typeof packet.cursorEnabled === "boolean" ? packet.cursorEnabled : null,
+            bamAfterGeometry: Boolean(packet.bamAfterGeometry),
+          }} : zone),
+        });
+        return;
+      }
       case "queryZoneDistribution": case "setZoneDistribution": {
         const result = cmd.t === "queryZoneDistribution"
           ? await this.request("queryNativeZoneDistribution", { zone: cmd.zone }, "nativeZoneDistribution")

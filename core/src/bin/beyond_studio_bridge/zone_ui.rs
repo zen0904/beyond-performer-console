@@ -16,7 +16,7 @@ fn agent(args: &[&str]) -> Result<Value, String> {
     let result: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("agent-desktop JSON: {e}"))?;
     if !output.status.success() || result["ok"] != true {
-        return Err(format!("agent-desktop: {}", result["error"]));
+        return Err(format!("agent-desktop {:?}: {}", args.first(), result["error"]));
     }
     Ok(result["data"].clone())
 }
@@ -59,6 +59,36 @@ fn projector_option(node: &Value, projector: u32) -> Option<(String, bool)> {
     node["children"].as_array()?.iter().find_map(|c| projector_option(c, projector))
 }
 
+/// BEYOND sometimes acknowledges ProjectionZonesDialog over OSC but doesn't
+/// actually open its settings dialog. Use the already-installed Agent Desktop
+/// to invoke the original Settings -> Projection Zones menu item directly.
+fn open_projection_zones_ui() -> Result<(), String> {
+    let windows = agent(&["list-windows"])?;
+    let main = windows.as_array()
+        .and_then(|items| items.iter().find(|w| {
+            w["app_name"].as_str() == Some("BEYOND.exe")
+                && w["title"].as_str().is_some_and(|t|
+                    t.starts_with("Lasershow Designer BEYOND"))
+                && w["id"].is_string()
+        }))
+        .ok_or("BEYOND main window unavailable")?;
+    let id = main["id"].as_str().ok_or("Missing BEYOND window ID")?;
+    let x = main["bounds"]["x"].as_f64().ok_or("Missing BEYOND window X")?;
+    let y = main["bounds"]["y"].as_f64().ok_or("Missing BEYOND window Y")?;
+    agent(&["focus-window", "--window-id", id, "--headed"])?;
+    // These two points match BEYOND 5.5 Build 2030's native Settings menu,
+    // relative to the active main window. They were verified on the user's
+    // actual Windows machine; the prior menuitem Invoke was unreliable.
+    let settings = format!("{},{}", (x + 586.0).round() as i32,
+        (y + 66.0).round() as i32);
+    agent(&["--headed", "mouse-click", "--xy", &settings])?;
+    thread::sleep(Duration::from_millis(220));
+    let projection_zones = format!("{},{}", (x + 634.0).round() as i32,
+        (y + 172.0).round() as i32);
+    agent(&["--headed", "mouse-click", "--xy", &projection_zones])?;
+    Ok(())
+}
+
 fn find_dialog() -> Result<Option<String>, String> {
     let data = agent(&["list-windows"])?;
     Ok(data.as_array().and_then(|windows| windows.iter()
@@ -76,7 +106,7 @@ fn full_snapshot(window: &str) -> Result<Value, String> {
 }
 
 fn click(reference: &str) -> Result<(), String> {
-    agent(&["click", reference]).map(|_| ())
+    agent(&["--headed", "click", reference]).map(|_| ())
 }
 
 fn cancel_dialog(window: &str) {
@@ -100,6 +130,14 @@ where
     let mut window = find_dialog()?;
     if window.is_none() {
         open_dialog()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    if window.is_none() {
+        open_projection_zones_ui()?;
         for _ in 0..12 {
             thread::sleep(Duration::from_millis(200));
             window = find_dialog()?;
@@ -215,6 +253,14 @@ where
             if window.is_some() { break; }
         }
     }
+    if window.is_none() {
+        open_projection_zones_ui()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
     let window = window.ok_or("BEYOND Projection zones dialog did not open")?;
     let result = (|| {
         let mut tree = select_zone(&window, zone)?;
@@ -299,4 +345,100 @@ where
         return Err("BEYOND did not persist Also to distribution".into());
     }
     Ok(saved)
+}
+
+fn select_native_bam_tab(window: &str, tree: &Value) -> Result<(), String> {
+    let tab = named_ref(tree, "Beam Attenuation Map")
+        .ok_or("Native BEYOND BAM tab unavailable")?;
+    if click(&tab).is_ok() { return Ok(()); }
+    // Delphi's tab click can be non-actionable from the hidden Bridge.
+    // Use the real, visible tab location relative to its native dialog.
+    let windows = agent(&["list-windows"])?;
+    let dialog = windows.as_array().and_then(|items| items.iter().find(|w|
+        w["id"].as_str() == Some(window)
+    )).ok_or("Native BAM dialog location unavailable")?;
+    let x = dialog["bounds"]["x"].as_f64().ok_or("Native BAM dialog X missing")?;
+    let y = dialog["bounds"]["y"].as_f64().ok_or("Native BAM dialog Y missing")?;
+    let coordinate = format!("{},{}", (x + 1606.0).round() as i32,
+        (y + 246.0).round() as i32);
+    agent(&["--headed", "mouse-click", "--xy", &coordinate])?;
+    let state = full_snapshot(window)?;
+    fn selected(node: &Value) -> bool {
+        if node["name"].as_str() == Some("Beam Attenuation Map")
+            && node["role"].as_str() == Some("tab") {
+            return node["states"].as_array().is_some_and(|states|
+                states.iter().any(|v| v.as_str() == Some("selected")));
+        }
+        node["children"].as_array().is_some_and(|children|
+            children.iter().any(selected))
+    }
+    if !selected(&state) {
+        return Err("Native BAM tab was not selected".into());
+    }
+    Ok(())
+}
+
+/// Read BEYOND's original Beam Attenuation Map settings for one Zone.
+/// The editor's BAM cells are owner-drawn and not exposed in the UIA tree;
+/// these flags are the actual native UI state, not Studio's SDK BAM.
+pub fn read_native_bam<F>(zone: u32, open_dialog: F)
+    -> Result<(Option<bool>, Option<bool>, Option<bool>, bool), String>
+where
+    F: FnOnce() -> Result<(), String>,
+{
+    let mut window = find_dialog()?;
+    let opened_here = window.is_none();
+    if opened_here {
+        open_dialog()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    if window.is_none() {
+        open_projection_zones_ui()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    let window = window.ok_or("BEYOND Projection zones dialog unavailable")?;
+    let result = (|| {
+        let tree = select_zone(&window, zone)?;
+        select_native_bam_tab(&window, &tree)?;
+        let tree = full_snapshot(&window)?;
+        let selected = |name: &str, role: &str| -> Result<Option<bool>, String> {
+            fn find(node: &Value, name: &str, role: &str) -> Option<Option<bool>> {
+                if node["name"].as_str() == Some(name) && node["role"].as_str() == Some(role) {
+                    let states = node["states"].as_array();
+                    let has = |candidate: &str| states.is_some_and(|items|
+                        items.iter().any(|item| item.as_str() == Some(candidate)));
+                    if role == "radiobutton" { return Some(Some(has("selected"))); }
+                    // BEYOND owner-draws these checkboxes: an absent
+                    // accessibility "checked" state is NOT proof of "off".
+                    return Some(if has("checked") || has("on") {
+                        Some(true)
+                    } else if has("unchecked") || has("off") {
+                        Some(false)
+                    } else {
+                        None
+                    });
+                }
+                node["children"].as_array()?.iter()
+                    .find_map(|child| find(child, name, role))
+            }
+            find(&tree, name, role).ok_or_else(||
+                format!("Native BAM control unavailable: {name}"))
+        };
+        Ok((
+            selected("Enable Beam Attenuation Map for this zone", "checkbox")?,
+            selected("Apply BAM to Cursor", "checkbox")?,
+            selected("Enable cursor", "checkbox")?,
+            selected("BAM after Geometric correction", "radiobutton")?.unwrap_or(false),
+        ))
+    })();
+    if opened_here { cancel_dialog(&window); }
+    result
 }

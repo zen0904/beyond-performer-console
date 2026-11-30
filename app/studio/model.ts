@@ -108,6 +108,12 @@ export type Zone = {
   live: { brightness: number; size: number; speed: number; posX: number; posY: number; sizeX: number; sizeY: number; rotation: number };
   // Beam Attenuation Map: brightness multiplier per cell (0 = blocked, 1 = full).
   bam: { cols: number; rows: number; cells: number[] };
+  nativeBam?: {
+    enabled: boolean | null;
+    applyToCursor: boolean | null;
+    cursorEnabled: boolean | null;
+    bamAfterGeometry: boolean;
+  };
 };
 
 export type Projector = {
