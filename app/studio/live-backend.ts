@@ -10,9 +10,9 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   ...CAPS.BeyondPangoScript,
   projector: "writeOnly",
   colorCalibration: "writeOnly",
-  shapeEditor: "unsupported",
-  fxEditor: "unsupported",
-  bam: "unsupported",
+  shapeEditor: "writeOnly",
+  fxEditor: "writeOnly",
+  bam: "writeOnly",
   safety: "writeOnly",
 };
 const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage"]);
@@ -78,6 +78,9 @@ export class LiveBackend implements Backend {
   private masterQueries = new Set<string>();
   private cuePages = new Set<number>();
   private queue: Promise<void> = Promise.resolve();
+  private renderQueue: Promise<void> = Promise.resolve();
+  private renderTimer: ReturnType<typeof setTimeout> | null = null;
+  private renderActive = false;
   private ready = false;
 
   constructor() { if (typeof window !== "undefined") this.connect(); }
@@ -94,6 +97,10 @@ export class LiveBackend implements Backend {
       let p: Packet;
       try { p = JSON.parse(ev.data as string) as Packet; } catch { return; }
       if (p.type === "feedback") { this.onFeedback(p); return; }
+      if (p.type === "renderState" && !p.requestId
+        && p.renderId === "ZEN_Studio_Live" && p.error) {
+        this.log("SDK renderer: " + String(p.error));
+      }
       if (p.requestId && this.pending.has(p.requestId)) {
         const req = this.pending.get(p.requestId)!;
         if (p.type === "error") { this.pending.delete(p.requestId); req.reject(new Error(p.error ?? "BEYOND error")); }
@@ -111,6 +118,9 @@ export class LiveBackend implements Backend {
       this.cueQueries.clear();
       this.masterQueries.clear();
       this.cuePages.clear();
+      if (this.renderTimer) clearTimeout(this.renderTimer);
+      this.renderTimer = null;
+      this.renderActive = false;
       setTimeout(() => { if (this.socket === socket) this.connect(); }, 1500);
     };
     socket.onerror = () => {};
@@ -248,6 +258,48 @@ export class LiveBackend implements Backend {
     if (state !== this.state) this.emit(state);
   }
 
+  // Use BEYOND's native Win32 SDK Zone Image and the existing Rust Shape->FX->BAM->Safety pipeline.
+  // The Projector's real output enable is never changed by frame editing.
+  private scheduleRender() {
+    if (this.renderTimer) clearTimeout(this.renderTimer);
+    this.renderTimer = setTimeout(() => {
+      this.renderTimer = null;
+      this.renderQueue = this.renderQueue.then(() => this.syncRender()).catch((e: Error) => {
+        this.log("SDK renderer: " + e.message);
+      });
+    }, 80);
+  }
+  private async syncRender() {
+    if (!this.ready) return;
+    const imageName = "ZEN_Studio_Live";
+    const renderId = imageName;
+    if (!this.state.shapes.length) {
+      if (this.renderActive) {
+        await this.request("stopRender", { renderId }, "renderState");
+        await this.request("deleteSdkImage", { imageName });
+        this.renderActive = false;
+      }
+      return;
+    }
+    const selected = this.state.lasers.filter((l) => this.state.selection.includes(l.id));
+    const zones = [...new Set(
+      selected.length ? selected.flatMap((l) => l.zoneIds) : [this.state.zones[0]?.id ?? 1],
+    )].filter((id) => this.state.zones.some((z) => z.id === id));
+    if (!zones.length) throw new Error("No matching BEYOND zone for the SDK image");
+    const zone = this.state.zones.find((z) => z.id === zones[0])!;
+    const packet = await this.request("startRender", {
+      renderId, imageName, primaryZone: zones[0], zones,
+      shapes: this.state.shapes,
+      fx: this.state.fx,
+      bam: this.state.safety.bam ? zone.bam : null,
+      safety: { safeArea: this.state.safety.safeArea, masks: this.state.safety.masks },
+      bpm: 120, fps: 25,
+      frame: this.state.frame,
+    }, "renderState");
+    if (packet.error) throw new Error(String(packet.error));
+    this.renderActive = true;
+  }
+
   send(cmd: Command): void {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
       this.log("Offline: " + cmd.t);
@@ -276,7 +328,15 @@ export class LiveBackend implements Backend {
         await this.programmer(cmd); return;
       case "playCue": await c("playCue", { page: cmd.page, slot: cmd.slot, action: cmd.how }); break;
       case "stopCue": await c("stopCue", { page: cmd.page, slot: cmd.slot }); break;
-      case "stopAll": await c("stopAll"); break;
+      case "stopAll":
+        await c("stopAll");
+        if (this.renderActive) {
+          const imageName = "ZEN_Studio_Live";
+          await this.request("stopRender", { renderId: imageName }, "renderState");
+          await this.request("deleteSdkImage", { imageName });
+          this.renderActive = false;
+        }
+        break;
       case "setCueMode": await c("setCueMode", cmd.mode === "single" ? "one" : "multi"); break;
       case "setPage":
         await c("setPage", cmd.page);
@@ -307,12 +367,14 @@ export class LiveBackend implements Backend {
         return;
       }
       case "setSafety": {
-        if (Object.keys(cmd.patch).some((k) => !["outputEnabled", "blackout"].includes(k))) {
-          throw new Error("BAM / masks / audience control is not connected to hardware");
+        if (cmd.patch.audienceScanning !== undefined) {
+          throw new Error("Audience-scanning enable is not wired to the hardware safety system");
         }
         if (cmd.patch.outputEnabled !== undefined) await c("setOutputEnabled", cmd.patch.outputEnabled);
         if (cmd.patch.blackout !== undefined) await c("setBlackout", cmd.patch.blackout);
-        break;
+        this.apply(cmd);
+        if ("bam" in cmd.patch || "masks" in cmd.patch || "safeArea" in cmd.patch) this.scheduleRender();
+        return;
       }
       case "setPause": await c("setPause", cmd.on); break;
       case "setLiveControl": await c("setLiveControl", { key: cmd.key, value: cmd.value }); break;
@@ -329,11 +391,12 @@ export class LiveBackend implements Backend {
         break;
       }
       case "setShapes": case "setFrame": case "setEffect":
+      case "setZoneBam":
         this.apply(cmd);
-        this.log("Studio preview only; frame streaming is not connected yet");
+        this.scheduleRender();
         return;
-      case "setZoneBam": case "setZoneRouting":
-        throw new Error("Hardware BAM / zone-to-projector routing is not connected yet");
+      case "setZoneRouting":
+        throw new Error("BEYOND zone-to-projector routing is not connected yet");
       case "saveWorkspace": case "openWorkspace":
         throw new Error("BEYOND workspace synchronization is not connected yet");
       default: throw new Error("No bridge mapping");
