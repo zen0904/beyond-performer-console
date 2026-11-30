@@ -367,6 +367,16 @@ impl BeyondBackend {
         let zone = self.zone_index(logical_zone);
         self.send_osc("/beyond/zonesetup/zone", vec![OscArg::Float(zone as f32)])?;
 
+        if key.eq_ignore_ascii_case("reset") {
+            for (name, neutral) in zone_geometry_neutral_values() {
+                self.send_osc(
+                    format!("/beyond/zonesetup/{name}"),
+                    vec![OscArg::Float(*neutral)],
+                )?;
+            }
+            return Ok(());
+        }
+
         let names: &[&str] = match key {
             "sizeX" | "xsize" => &["xsize"],
             "sizeY" | "ysize" => &["ysize"],
@@ -735,6 +745,34 @@ fn normalized_percent(v: f32) -> f32 {
     }
 }
 
+fn zone_geometry_neutral_values() -> &'static [(&'static str, f32)] {
+    &[
+        ("xsize", 100.0),
+        ("ysize", 100.0),
+        ("xposition", 0.0),
+        ("yposition", 0.0),
+        ("zrotation", 0.0),
+        ("xlinearity", 0.0),
+        ("ylinearity", 0.0),
+        ("xsymmetry", 0.0),
+        ("ysymmetry", 0.0),
+        ("xsymmetryoffset", 0.0),
+        ("ysymmetryoffset", 0.0),
+        ("xkeystone", 0.0),
+        ("ykeystone", 0.0),
+        ("xpincussion", 0.0),
+        ("ypincussion", 0.0),
+        ("xpincussionoffset", 0.0),
+        ("ypincussionoffset", 0.0),
+        ("xbow", 0.0),
+        ("ybow", 0.0),
+        ("xbowoffset", 0.0),
+        ("ybowoffset", 0.0),
+        ("xshear", 0.0),
+        ("yshear", 0.0),
+    ]
+}
+
 fn zone_geometry_value(key: &str, value: f32) -> Result<f32, SendError> {
     let scaled = match key {
         // Studio stores UGC percentages as normalized values. Pangolin's own UGC
@@ -982,6 +1020,18 @@ mod tests {
         assert_eq!(zone_geometry_value("posX", -0.25).unwrap(), -25.0);
         assert_eq!(zone_geometry_value("keystoneY", 0.4).unwrap(), 40.0);
         assert_eq!(zone_geometry_value("rotation", 90.0).unwrap(), 90.0);
+    }
+
+    #[test]
+    fn zone_geometry_reset_matches_cloud_default_geometry_only() {
+        let values = zone_geometry_neutral_values();
+        assert_eq!(values.len(), 23);
+        assert!(values.contains(&("xsize", 100.0)));
+        assert!(values.contains(&("ysize", 100.0)));
+        assert!(values.contains(&("xposition", 0.0)));
+        assert!(values.contains(&("yshear", 0.0)));
+        assert!(!values.iter().any(|(name, _)| name.contains("mesh")));
+        assert!(!values.iter().any(|(name, _)| name.contains("bam")));
     }
 
     #[test]
