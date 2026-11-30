@@ -136,6 +136,16 @@ impl BeyondBackend {
         self.query_expression(osc_address, &format!("GetCueCaptionColor({page},{slot})"))
     }
 
+    /// BEYOND's native Cue caption color is 0x00BBGGRR (GDI order).
+    pub fn set_cue_caption_color(
+        &mut self,
+        page: u32,
+        slot: u32,
+        gdi_color: u32,
+    ) -> Result<(), SendError> {
+        self.talk_command(&format!("SetCueCaptionColor {page},{slot},{gdi_color}"))
+    }
+
     /// Read all scalar properties exposed by the native Projector Object Tree.
     /// Feedback is emitted asynchronously with keys:
     ///   "{address_prefix}/projector/{logical_id}/{NativePropertyName}"

@@ -403,9 +403,27 @@ export class LiveBackend implements Backend {
     switch (cmd.t) {
       case "selectLasers": case "saveGroup": case "setPosition": case "setAttr":
       case "applyPreset": case "storePreset": case "presetOp": case "movePreset":
-      case "cueOp": case "setCue": case "focusCue": case "setLaserZones":
+      case "cueOp": case "focusCue": case "setLaserZones":
       case "undo": case "redo": case "clear": case "clearAll":
         await this.programmer(cmd); return;
+      case "setCue": {
+        if (cmd.patch.color !== undefined) {
+          const hex = cmd.patch.color;
+          if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error("Cue caption color must be #RRGGBB");
+          const rgb = parseInt(hex.slice(1), 16);
+          const gdiColor = ((rgb & 0xff) << 16) | (rgb & 0xff00) | ((rgb >>> 16) & 0xff);
+          await this.request("setCueCaptionColor", {
+            page: cmd.page, slot: cmd.slot, color: gdiColor,
+          });
+        }
+        await this.programmer(cmd);
+        if (cmd.patch.color !== undefined) {
+          void this.request("queryCue", {
+            page: cmd.page, slot: cmd.slot, kind: "captionColor",
+          }).catch((e: Error) => this.log("Cue caption readback: " + e.message));
+        }
+        return;
+      }
       case "playCue": await c("playCue", { page: cmd.page, slot: cmd.slot, action: cmd.how }); break;
       case "stopCue": await c("stopCue", { page: cmd.page, slot: cmd.slot }); break;
       case "stopAll":

@@ -83,6 +83,12 @@ enum ClientPacket {
         request_id: String,
         property: String,
     },
+    SetCueCaptionColor {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        color: u32,
+    },
     QueryProjector {
         request_id: String,
         id: u32,
@@ -1480,6 +1486,24 @@ fn handle_packet(
                 }
             };
             match result {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::SetCueCaptionColor {
+            request_id,
+            page,
+            slot,
+            color,
+        } => {
+            match backend
+                .lock()
+                .unwrap()
+                .set_cue_caption_color(page, slot, color)
+            {
                 Ok(()) => Some(ServerPacket::Ack {
                     protocol: PROTOCOL,
                     request_id: Some(request_id),
