@@ -547,6 +547,11 @@ export class LiveBackend implements Backend {
       case "undo": case "redo": case "clear": case "clearAll":
         await this.programmer(cmd); return;
       case "setCue": {
+        if (cmd.patch.name !== undefined) {
+          await this.request("setCueCaption", {
+            page: cmd.page, slot: cmd.slot, caption: cmd.patch.name,
+          });
+        }
         if (cmd.patch.color !== undefined) {
           const hex = cmd.patch.color;
           if (!/^#[0-9a-f]{6}$/i.test(hex)) throw new Error("Cue caption color must be #RRGGBB");
@@ -557,6 +562,11 @@ export class LiveBackend implements Backend {
           });
         }
         await this.programmer(cmd);
+        if (cmd.patch.name !== undefined) {
+          void this.request("queryCue", {
+            page: cmd.page, slot: cmd.slot, kind: "caption",
+          }).catch((e: Error) => this.log("Cue name readback: " + e.message));
+        }
         if (cmd.patch.color !== undefined) {
           void this.request("queryCue", {
             page: cmd.page, slot: cmd.slot, kind: "captionColor",

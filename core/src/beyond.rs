@@ -153,6 +153,20 @@ impl BeyondBackend {
         self.talk_command(&format!("SetCueCaptionColor {page},{slot},{gdi_color}"))
     }
 
+    /// WS is the original BEYOND Workspace Object Tree. A Cue's Caption is
+    /// zero-based WS.<page>.<slot>.Caption and accepts an OSC string setter.
+    pub fn set_cue_caption(&self, page: u32, slot: u32, caption: &str) -> Result<(), SendError> {
+        if page == 0 || slot == 0 {
+            return Err(SendError::Transport(
+                "Cue page and slot are one-based".into(),
+            ));
+        }
+        self.send_osc(
+            format!("/b/WS/{}/{}/Caption", page - 1, slot - 1),
+            vec![OscArg::Str(caption.to_owned())],
+        )
+    }
+
     /// Read all scalar properties exposed by the native Projector Object Tree.
     /// Feedback is emitted asynchronously with keys:
     ///   "{address_prefix}/projector/{logical_id}/{NativePropertyName}"
