@@ -98,7 +98,6 @@ export class LiveBackend implements Backend {
   }
 
   private async syncNativeThumbnails(page: number, refresh: boolean) {
-    this.ensureCuePage(page);
     const result = await this.request("queryNativeCueThumbnails",
       { page, refresh }, "nativeCueThumbnails");
     const raw = Array.isArray(result.thumbnails) ? result.thumbnails : [];
@@ -110,31 +109,51 @@ export class LiveBackend implements Backend {
         images.set(obj.slot, "data:image/png;base64," + obj.pngBase64);
       }
     }
-    const total = Number(result.pageCount ?? 0);
-    const maxSlot = Math.max(40, ...images.keys());
-    this.ensureCuePage(page, maxSlot);
-    if (maxSlot > 40) {
-      for (let slot = 41; slot <= maxSlot; slot++) {
-        void this.request("queryCue", { page, slot, kind: "empty" }).catch(() => {});
+    const cueInfo = new Map<number, { name: string; empty: boolean }>();
+    const liveCues = Array.isArray(result.cues) ? result.cues : [];
+    for (const item of liveCues) {
+      if (!item || typeof item !== "object") continue;
+      const obj = item as { slot?: unknown; name?: unknown; empty?: unknown };
+      if (typeof obj.slot === "number") {
+        cueInfo.set(obj.slot, {
+          name: typeof obj.name === "string" ? obj.name : "",
+          empty: obj.empty === true,
+        });
       }
     }
+    const lastUsed = Math.max(40, ...images.keys(),
+      ...[...cueInfo].filter(([, c]) => !c.empty).map(([slot]) => slot));
+    this.ensureCuePage(page, lastUsed);
     const state = this.state;
-    const count = Math.max(state.workspace.pages.length, total);
-    const pages = Array.from({ length: count }, (_, i) => state.workspace.pages[i] ?? "Page " + (i + 1));
-    this.emit({
-      ...state,
-      workspace: { ...state.workspace, pages },
-      cues: state.cues.map((c) => c.page === page
-        ? { ...c, nativeThumbnail: images.get(c.slot) }
-        : c),
+    const nativePages = Array.isArray(result.pages)
+      ? result.pages.filter((name): name is string => typeof name === "string")
+      : [];
+    const count = Math.max(state.workspace.pages.length, Number(result.pageCount ?? 0));
+    const pages = Array.from({ length: count }, (_, i) =>
+      nativePages[i] ?? state.workspace.pages[i] ?? "Page " + (i + 1));
+    let changed = pages.length !== state.workspace.pages.length
+      || pages.some((name, i) => name !== state.workspace.pages[i]);
+    const cues = state.cues.map((cue) => {
+      if (cue.page !== page) return cue;
+      const meta = cueInfo.get(cue.slot);
+      const name = meta ? (meta.empty ? "" : meta.name) : cue.name;
+      const nativeThumbnail = images.get(cue.slot);
+      if (name === cue.name && nativeThumbnail === cue.nativeThumbnail) return cue;
+      changed = true;
+      return { ...cue, name, nativeThumbnail };
     });
-    this.log("BEYOND native PNG thumbnails: page " + page + ", " + images.size + " cues");
+    if (changed) {
+      this.emit({ ...state, workspace: { ...state.workspace, pages }, cues });
+    }
+    if (refresh) this.log("BEYOND live Cue: page " + page + ", " + images.size + " native thumbnails");
   }
   private showsDirectory = "";
   private nativeWorkspacesDirectory = "";
   private statusTimer: ReturnType<typeof setInterval> | null = null;
   private statusPolling = false;
   private zonePollTicks = 0;
+  private thumbTimer: ReturnType<typeof setInterval> | null = null;
+  private thumbPolling = false;
   private queue: Promise<void> = Promise.resolve();
   private renderQueue: Promise<void> = Promise.resolve();
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -178,7 +197,10 @@ export class LiveBackend implements Backend {
     socket.onclose = () => {
       this.ready = false;
       if (this.statusTimer) clearInterval(this.statusTimer);
+      if (this.thumbTimer) clearInterval(this.thumbTimer);
       this.statusTimer = null;
+      this.thumbTimer = null;
+      this.thumbPolling = false;
       this.statusPolling = false;
       this.emit({ ...this.state, connected: false });
       for (const req of this.pending.values()) req.reject(new Error("Windows bridge disconnected"));
@@ -269,10 +291,26 @@ export class LiveBackend implements Backend {
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
     void this.queryLaserEnabled();
     this.loadCuePage(1);
-    void this.syncNativeThumbnails(1, false).catch((e: Error) =>
-      this.log("BEYOND native PNGs: " + e.message));
+    if (!this.thumbTimer) {
+      this.thumbTimer = setInterval(() => { void this.pollLiveCue(); }, 500);
+    }
+    void this.pollLiveCue();
     void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
     void this.refreshNativeWorkspaces().catch((e: Error) => this.log("BEYOND workspaces: " + e.message));
+  }
+
+  private async pollLiveCue() {
+    if (!this.ready || this.thumbPolling || this.socket?.readyState !== WebSocket.OPEN) return;
+    this.thumbPolling = true;
+    try {
+      await this.syncNativeThumbnails(this.state.workspace.page, false);
+    } catch (e) {
+      // The normal BEYOND connection state remains independent of the live
+      // thumbnail stream, including while BEYOND restarts its MoboLaser server.
+      this.log("BEYOND live Cue: " + (e instanceof Error ? e.message : String(e)));
+    } finally {
+      this.thumbPolling = false;
+    }
   }
 
   private async queryLaserEnabled() {
@@ -722,8 +760,7 @@ export class LiveBackend implements Backend {
         await c("setPage", cmd.page);
         this.ensureCuePage(cmd.page);
         this.loadCuePage(cmd.page);
-        void this.syncNativeThumbnails(cmd.page, false).catch((e: Error) =>
-          this.log("BEYOND native PNGs: " + e.message));
+        void this.pollLiveCue();
         break;
       case "refreshCueThumbnails":
         await this.syncNativeThumbnails(cmd.page, true);

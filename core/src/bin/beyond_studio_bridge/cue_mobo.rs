@@ -1,0 +1,193 @@
+use crate::cue_native::NativeCueImage;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::{
+    io,
+    net::TcpStream,
+    time::{Duration, Instant},
+};
+use tungstenite::{connect, stream::MaybeTlsStream, Error, Message};
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(chunk.get(1).copied().unwrap_or(0)) << 8)
+            | u32::from(chunk.get(2).copied().unwrap_or(0));
+        out.push(ABC[((n >> 18) & 63) as usize] as char);
+        out.push(ABC[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { ABC[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { ABC[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCueInfo {
+    pub slot: u32,
+    pub name: String,
+    pub comment: String,
+    pub empty: bool,
+}
+
+#[derive(Debug)]
+pub struct LiveCuePage {
+    pub page_count: u32,
+    pub pages: Vec<String>,
+    pub cues: Vec<NativeCueInfo>,
+    pub thumbnails: Vec<NativeCueImage>,
+}
+
+fn request(
+    ws: &mut tungstenite::WebSocket<MaybeTlsStream<TcpStream>>,
+    packet: Value,
+) -> Result<(), String> {
+    ws.send(Message::Text(packet.to_string().into()))
+        .map_err(|e| format!("MoboLaser request: {e}"))
+}
+
+pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
+    if page == 0 {
+        return Err("BEYOND page starts at 1".into());
+    }
+    let page_index = page - 1;
+    let (mut ws, _) = connect(format!("ws://{host}:8085/"))
+        .map_err(|e| format!("BEYOND native MoboLaser 8085: {e}"))?;
+    if let MaybeTlsStream::Plain(stream) = ws.get_mut() {
+        stream
+            .set_read_timeout(Some(Duration::from_millis(1200)))
+            .map_err(|e| e.to_string())?;
+        stream
+            .set_write_timeout(Some(Duration::from_millis(1200)))
+            .map_err(|e| e.to_string())?;
+    }
+    request(&mut ws, json!({"Cmd":"wsinfo"}))?;
+    request(&mut ws, json!({"Cmd":"pageinfo","index":page_index}))?;
+
+    let started = Instant::now();
+    let mut pages: Option<Vec<String>> = None;
+    let mut cues: Option<Vec<NativeCueInfo>> = None;
+    let mut expected = 0usize;
+    let mut images = std::collections::BTreeMap::<u32, NativeCueImage>::new();
+    let mut requested = false;
+    while started.elapsed() < Duration::from_secs(6) {
+        match ws.read() {
+            Ok(Message::Text(raw)) => {
+                let Ok(packet) = serde_json::from_str::<Value>(&raw) else {
+                    continue;
+                };
+                if packet["topic"] == "error" {
+                    return Err(format!(
+                        "BEYOND native Cue: {}",
+                        packet["text"].as_str().unwrap_or("unknown error")
+                    ));
+                }
+                if packet["topic"] != "cmd" {
+                    continue;
+                }
+                let info = &packet["info"];
+                if let Some(entries) = info["allPages"].as_array() {
+                    pages = Some(
+                        entries
+                            .iter()
+                            .enumerate()
+                            .map(|(i, e)| {
+                                e["name"]
+                                    .as_str()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| format!("Page {}", i + 1))
+                            })
+                            .collect(),
+                    );
+                }
+                if let Some(entries) = info["cue"].as_array() {
+                    if info["info"]["pageIndex"].as_u64() != Some(page_index as u64) {
+                        continue;
+                    }
+                    let list = entries
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| NativeCueInfo {
+                            slot: i as u32 + 1,
+                            name: c["name"].as_str().unwrap_or("").to_owned(),
+                            comment: c["comment"].as_str().unwrap_or("").to_owned(),
+                            empty: c["empty"].as_bool().unwrap_or(true),
+                        })
+                        .collect::<Vec<_>>();
+                    if !requested {
+                        for entry in &list {
+                            if entry.empty {
+                                continue;
+                            }
+                            request(
+                                &mut ws,
+                                json!({
+                                    "Cmd":"cuethumb", "size":64,
+                                    "page":page_index, "cue":entry.slot-1,
+                                    "time":0, "backcolor":"$000000"
+                                }),
+                            )?;
+                            expected += 1;
+                        }
+                        requested = true;
+                    }
+                    cues = Some(list);
+                }
+            }
+            Ok(Message::Binary(bytes)) => {
+                let bytes = bytes.as_ref();
+                if bytes.len() < 48
+                    || u32::from_le_bytes(bytes[0..4].try_into().unwrap()) != 0x1776_6554
+                    || u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize != bytes.len()
+                    || &bytes[40..48] != b"\x89PNG\r\n\x1a\n"
+                {
+                    continue;
+                }
+                let id = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
+                if id & 0xffff != page_index {
+                    continue;
+                }
+                let slot = (id >> 16) + 1;
+                images.insert(
+                    slot,
+                    NativeCueImage {
+                        slot,
+                        png_base64: encode_base64(&bytes[40..]),
+                    },
+                );
+            }
+            Ok(Message::Ping(data)) => {
+                ws.send(Message::Pong(data)).map_err(|e| e.to_string())?;
+            }
+            Ok(Message::Close(_)) => return Err("BEYOND MoboLaser closed live Cue stream".into()),
+            Ok(_) => {}
+            Err(Error::Io(ref e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) => {}
+            Err(e) => return Err(format!("BEYOND MoboLaser Cue stream: {e}")),
+        }
+        if pages.is_some() && cues.is_some() && requested && images.len() == expected {
+            break;
+        }
+    }
+    let _ = ws.close(None);
+    let cues = cues.ok_or("BEYOND MoboLaser did not return PageInfo")?;
+    let pages = pages.ok_or("BEYOND MoboLaser did not return WsInfo")?;
+    if images.len() != expected {
+        return Err(format!(
+            "BEYOND MoboLaser returned {}/{} native Cue thumbnails",
+            images.len(),
+            expected
+        ));
+    }
+    Ok(LiveCuePage {
+        page_count: pages.len() as u32,
+        pages,
+        cues,
+        thumbnails: images.into_values().collect(),
+    })
+}

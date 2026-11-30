@@ -9,6 +9,10 @@ mod zone_ui;
 #[path = "beyond_studio_bridge/cue_native.rs"]
 mod cue_native;
 
+#[path = "beyond_studio_bridge/cue_mobo.rs"]
+mod cue_mobo;
+
+
 #[cfg(windows)]
 use beyond_studio_core::{
     bam::apply_bam,
@@ -309,6 +313,8 @@ enum ServerPacket {
         request_id: String,
         page: u32,
         page_count: u32,
+        pages: Vec<String>,
+        cues: Vec<cue_mobo::NativeCueInfo>,
         thumbnails: Vec<cue_native::NativeCueImage>,
     },
     FrameSent {
@@ -1587,18 +1593,16 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
             }
         }
-        ClientPacket::QueryNativeCueThumbnails { request_id, page, refresh } => {
-            #[cfg(windows)]
-            let result = (|| {
-                if refresh { cue_native::export_workspace()?; }
-                cue_native::read_page(page)
-            })();
-            #[cfg(not(windows))]
-            let result: Result<(u32, Vec<cue_native::NativeCueImage>), String> =
-                Err("Native BEYOND Cue images require Windows".into());
-            match result {
-                Ok((page_count, thumbnails)) => Some(ServerPacket::NativeCueThumbnails {
-                    protocol: PROTOCOL, request_id, page, page_count, thumbnails,
+        ClientPacket::QueryNativeCueThumbnails { request_id, page, refresh: _ } => {
+            match cue_mobo::read_page(page, beyond_host) {
+                Ok(live) => Some(ServerPacket::NativeCueThumbnails {
+                    protocol: PROTOCOL,
+                    request_id,
+                    page,
+                    page_count: live.page_count,
+                    pages: live.pages,
+                    cues: live.cues,
+                    thumbnails: live.thumbnails,
                 }),
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
