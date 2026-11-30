@@ -151,6 +151,10 @@ enum ClientPacket {
         request_id: String,
         zone: u32,
     },
+    QueryNativeZoneGeometry {
+        request_id: String,
+        zone: u32,
+    },
     QueryNativeZoneDistribution {
         request_id: String,
         zone: u32,
@@ -352,6 +356,13 @@ enum ServerPacket {
         apply_to_cursor: Option<bool>,
         cursor_enabled: Option<bool>,
         bam_after_geometry: bool,
+    },
+    NativeZoneGeometry {
+        protocol: &'static str,
+        request_id: String,
+        zone: u32,
+        ugc_first: bool,
+        correction_type: String,
     },
     NativeZoneDistribution {
         protocol: &'static str,
@@ -1750,6 +1761,24 @@ fn handle_packet(
                     protocol: PROTOCOL, request_id: Some(request_id),
                 }),
                 Err(error) => Some(error_packet(Some(request_id), error)),
+            }
+        }
+        ClientPacket::QueryNativeZoneGeometry { request_id, zone } => {
+            #[cfg(windows)]
+            let result = zone_ui::read_native_geometry(zone, || {
+                backend.lock().unwrap().open_projection_zones_dialog()
+                    .map_err(|e| format!("{e:?}"))
+            });
+            #[cfg(not(windows))]
+            let result: Result<(bool, String), String> =
+                Err("Native geometry readback requires Windows BEYOND".into());
+            match result {
+                Ok((ugc_first, correction_type)) =>
+                    Some(ServerPacket::NativeZoneGeometry {
+                        protocol: PROTOCOL,
+                        request_id, zone, ugc_first, correction_type,
+                    }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
         ClientPacket::QueryNativeZoneBam { request_id, zone } => {

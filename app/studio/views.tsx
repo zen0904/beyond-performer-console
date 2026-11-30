@@ -819,6 +819,15 @@ export function ZonePage({ s, send, be }: P) {
           {projs.some((p) => !p.online) && <span className="tag warn-tag">Some output projectors are offline</span>}
         </div>
         {be.name === "Windows / BEYOND native" && <div className="panel">
+          <div className="tool-title">BEYOND native Geometric Correction</div>
+          <Btn onClick={() => send({ t: "queryZoneGeometry", zone: zid })}>Read native correction</Btn>
+          {z.nativeGeometry && <>
+            <div className="muted">Calculation order: {z.nativeGeometry.ugcFirst
+              ? "UGC first" : "Free-form Mesh first"}</div>
+            <div className="muted">Selected correction: {z.nativeGeometry.correctionType}</div>
+          </>}
+        </div>}
+        {be.name === "Windows / BEYOND native" && <div className="panel">
           <div className="tool-title">BEYOND native Beam Attenuation Map</div>
           <Btn onClick={() => send({ t: "queryZoneBam", zone: zid })}>Read native BAM</Btn>
           {z.nativeBam && <>

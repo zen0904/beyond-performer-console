@@ -16,7 +16,7 @@ fn agent(args: &[&str]) -> Result<Value, String> {
     let result: Value = serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("agent-desktop JSON: {e}"))?;
     if !output.status.success() || result["ok"] != true {
-        return Err(format!("agent-desktop {:?}: {}", args.first(), result["error"]));
+        return Err(format!("agent-desktop {}: {}", args.join(" "), result["error"]));
     }
     Ok(result["data"].clone())
 }
@@ -75,18 +75,36 @@ fn open_projection_zones_ui() -> Result<(), String> {
     let id = main["id"].as_str().ok_or("Missing BEYOND window ID")?;
     let x = main["bounds"]["x"].as_f64().ok_or("Missing BEYOND window X")?;
     let y = main["bounds"]["y"].as_f64().ok_or("Missing BEYOND window Y")?;
-    agent(&["focus-window", "--window-id", id, "--headed"])?;
-    // These two points match BEYOND 5.5 Build 2030's native Settings menu,
-    // relative to the active main window. They were verified on the user's
-    // actual Windows machine; the prior menuitem Invoke was unreliable.
     let settings = format!("{},{}", (x + 586.0).round() as i32,
         (y + 66.0).round() as i32);
-    agent(&["--headed", "mouse-click", "--xy", &settings])?;
-    thread::sleep(Duration::from_millis(220));
-    let projection_zones = format!("{},{}", (x + 634.0).round() as i32,
+    let item_xy = format!("{},{}", (x + 634.0).round() as i32,
         (y + 172.0).round() as i32);
-    agent(&["--headed", "mouse-click", "--xy", &projection_zones])?;
-    Ok(())
+    fn find_menu(node: &Value) -> Option<String> {
+        if node["role"] == "menuitem"
+            && node["native_id"]["value"].as_str() == Some("341") {
+            return node["ref_id"].as_str().map(str::to_owned);
+        }
+        node["children"].as_array()?.iter().find_map(find_menu)
+    }
+    for _ in 0..2 {
+        if find_dialog()?.is_some() { return Ok(()); }
+        agent(&["focus-window", "--window-id", id, "--headed"])?;
+        let _ = agent(&["--headed", "mouse-click", "--xy", &settings]);
+        thread::sleep(Duration::from_millis(300));
+        if let Ok(tree) = snapshot(id) {
+            if let Some(reference) = find_menu(&tree) {
+                let _ = agent(&["click", &reference]);
+            }
+        }
+        thread::sleep(Duration::from_millis(300));
+        if find_dialog()?.is_some() { return Ok(()); }
+        let _ = agent(&["--headed", "mouse-click", "--xy", &settings]);
+        thread::sleep(Duration::from_millis(320));
+        let _ = agent(&["--headed", "mouse-click", "--xy", &item_xy]);
+        thread::sleep(Duration::from_millis(380));
+        if find_dialog()?.is_some() { return Ok(()); }
+    }
+    Err("BEYOND Projection Zones dialog did not open".into())
 }
 
 fn find_dialog() -> Result<Option<String>, String> {
@@ -106,6 +124,11 @@ fn full_snapshot(window: &str) -> Result<Value, String> {
 }
 
 fn click(reference: &str) -> Result<(), String> {
+    // Prefer the native UIA semantic action, which works even when the Bridge
+    // is not the focused GUI process. Fall back to headed only when necessary.
+    if agent(&["click", reference]).is_ok() {
+        return Ok(());
+    }
     agent(&["--headed", "click", reference]).map(|_| ())
 }
 
@@ -438,6 +461,76 @@ where
             selected("Enable cursor", "checkbox")?,
             selected("BAM after Geometric correction", "radiobutton")?.unwrap_or(false),
         ))
+    })();
+    if opened_here { cancel_dialog(&window); }
+    result
+}
+
+// Read BEYOND's actual Zone Geometric Correction mode and selected UGC type.
+// This is not the same as Live Control or a derived Studio preview.
+pub fn read_native_geometry<F>(
+    zone: u32, open_dialog: F
+) -> Result<(bool, String), String>
+where F: FnOnce() -> Result<(), String>,
+{
+    let mut window = find_dialog()?;
+    let opened_here = window.is_none();
+    if opened_here {
+        open_dialog()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    if window.is_none() {
+        open_projection_zones_ui()?;
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    let window = window.ok_or("Native Projection Zones window unavailable")?;
+    let result = (|| {
+        let tree = select_zone(&window, zone)?;
+        let tab = named_ref(&tree, "Geometric correction")
+            .ok_or("Native Geometric correction tab unavailable")?;
+        // On BEYOND's owner-drawn TsTabSheet, UIA Invoke can fail from the
+        // Bridge's hidden process. Use the tab's observed live bounds instead
+        // of a fixed display coordinate, then inspect its actual radio group.
+        let bounds = agent(&["get", &tab, "--property", "bounds"])?;
+        let rect = &bounds["value"];
+        let x = rect["x"].as_f64().ok_or("Native correction tab X unavailable")?;
+        let y = rect["y"].as_f64().ok_or("Native correction tab Y unavailable")?;
+        let width = rect["width"].as_f64().ok_or("Native correction tab width unavailable")?;
+        let height = rect["height"].as_f64().ok_or("Native correction tab height unavailable")?;
+        let center = format!("{},{}", (x + width / 2.0).round() as i32,
+            (y + height / 2.0).round() as i32);
+        if agent(&["--headed", "mouse-click", "--xy", &center]).is_err() {
+            click(&tab)?;
+        }
+        let tree = full_snapshot(&window)?;
+        fn radio(node: &Value, name: &str) -> Option<bool> {
+            if node["role"] == "radiobutton" && node["name"].as_str() == Some(name) {
+                return Some(node["states"].as_array().is_some_and(|states|
+                    states.iter().any(|state| state == "selected")));
+            }
+            node["children"].as_array()?.iter().find_map(|child| radio(child, name))
+        }
+        let ugc = radio(&tree, "UGC first")
+            .ok_or("Native UGC first state unavailable")?;
+        let mesh = radio(&tree, "Free-form Mesh first")
+            .ok_or("Native Mesh first state unavailable")?;
+        if ugc == mesh {
+            return Err("Native UGC/Mesh calculation order is ambiguous".to_owned());
+        }
+        let correction = [
+            "Size", "Position", "Rotation", "Linearity", "Symmetry",
+            "Keystone", "Pincushion", "Bow", "Shear",
+        ].iter().find(|name| radio(&tree, name) == Some(true))
+            .ok_or("Native correction selection unavailable")?;
+        Ok((ugc, (*correction).to_owned()))
     })();
     if opened_here { cancel_dialog(&window); }
     result

@@ -991,6 +991,17 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
+      case "queryZoneGeometry": {
+        const packet = await this.request("queryNativeZoneGeometry",
+          { zone: cmd.zone }, "nativeZoneGeometry");
+        this.emit({ ...this.state, zones: this.state.zones.map((zone) =>
+          zone.id === cmd.zone ? { ...zone, nativeGeometry: {
+            ugcFirst: Boolean(packet.ugcFirst),
+            correctionType: String(packet.correctionType),
+          }} : zone),
+        });
+        return;
+      }
       case "queryZoneBam": {
         const packet = await this.request("queryNativeZoneBam",
           { zone: cmd.zone }, "nativeZoneBam");
