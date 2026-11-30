@@ -1,5 +1,10 @@
 #[cfg(windows)]
-use beyond_studio_core::{bam::apply_bam, framegen::build_frame, fx::apply_fx, sdk::BeyondSdk};
+use beyond_studio_core::{
+    bam::apply_bam,
+    framegen::build_frame,
+    fx::apply_fx,
+    sdk::{BeyondSdk, ScanRate, SdkImagePoint},
+};
 use beyond_studio_core::{
     bam::BamMap,
     framegen::{FrameSettings, ShapeObj},
@@ -9,7 +14,11 @@ use beyond_studio_core::{
 };
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    time::Instant,
+};
 use std::{
     env, io,
     net::{TcpListener, TcpStream},
@@ -89,6 +98,27 @@ enum ClientPacket {
         #[serde(default = "default_bpm")]
         bpm: f32,
         frame: FrameSettings,
+    },
+    StartRender {
+        request_id: String,
+        render_id: String,
+        image_name: String,
+        primary_zone: u32,
+        zones: Vec<u32>,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default)]
+        bam: Option<BamMap>,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        #[serde(default = "default_render_fps")]
+        fps: f32,
+        frame: FrameSettings,
+    },
+    StopRender {
+        request_id: String,
+        render_id: String,
     },
     DeleteSdkImage {
         request_id: String,
@@ -170,6 +200,15 @@ enum ServerPacket {
         timeline_online: Option<bool>,
         error: Option<String>,
     },
+    RenderState {
+        protocol: &'static str,
+        request_id: Option<String>,
+        render_id: String,
+        running: bool,
+        frames: u64,
+        fps: f32,
+        error: Option<String>,
+    },
     ShowSaved {
         protocol: &'static str,
         request_id: String,
@@ -200,11 +239,38 @@ type SharedBackend = Arc<Mutex<BeyondBackend>>;
 type SharedSdk = Arc<Mutex<Option<SdkRuntime>>>;
 type Subscribers = Arc<Mutex<Vec<mpsc::Sender<String>>>>;
 
+#[cfg(windows)]
+struct ActiveRender {
+    image_name: String,
+    sdk_zones: Vec<u8>,
+    base_points: Vec<SdkImagePoint>,
+    fx: Vec<FxNode>,
+    bam: Option<BamMap>,
+    bpm: f32,
+    fps: f32,
+    scan_rate: ScanRate,
+    started_at: Instant,
+    next_frame: Instant,
+    frame_interval: Duration,
+    frames: u64,
+}
+
+#[derive(Clone, Debug)]
+struct RenderEvent {
+    render_id: String,
+    running: bool,
+    frames: u64,
+    fps: f32,
+    error: Option<String>,
+}
+
 struct SdkRuntime {
     #[cfg(windows)]
     sdk: BeyondSdk,
     #[cfg(windows)]
     zone_images: HashSet<String>,
+    #[cfg(windows)]
+    renders: HashMap<String, ActiveRender>,
 }
 
 impl SdkRuntime {
@@ -223,6 +289,7 @@ impl SdkRuntime {
             return Ok(Some(Self {
                 sdk,
                 zone_images: HashSet::new(),
+                renders: HashMap::new(),
             }));
         }
 
@@ -314,6 +381,225 @@ impl SdkRuntime {
                 "BEYOND SDK frame streaming is available only on the Windows bridge beside BEYOND"
                     .into(),
             )
+        }
+    }
+
+    fn start_render(
+        &mut self,
+        render_id: &str,
+        image_name: &str,
+        primary_zone: u32,
+        zones: &[u32],
+        shapes: &[ShapeObj],
+        fx: &[FxNode],
+        bam: Option<&BamMap>,
+        bpm: f32,
+        fps: f32,
+        settings: &FrameSettings,
+    ) -> Result<RenderEvent, String> {
+        #[cfg(windows)]
+        {
+            let primary = logical_zone_to_sdk(primary_zone)?;
+            let sdk_zones = if zones.is_empty() {
+                vec![u8::try_from(primary)
+                    .map_err(|_| format!("zone {primary_zone} exceeds SDK range"))?]
+            } else {
+                zones
+                    .iter()
+                    .copied()
+                    .map(logical_zone_to_sdk)
+                    .map(|v| {
+                        v.and_then(|z| {
+                            u8::try_from(z).map_err(|_| format!("zone {} exceeds SDK range", z + 1))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+
+            let built = build_frame(shapes, settings).map_err(|e| e.to_string())?;
+            let mut initial = apply_fx(&built.points, fx, 0.0, bpm).map_err(|e| e.to_string())?;
+            if let Some(bam) = bam {
+                apply_bam(&mut initial, bam).map_err(|e| e.to_string())?;
+            }
+
+            if !self.zone_images.contains(image_name) {
+                self.sdk
+                    .create_zone_image(primary, image_name)
+                    .map_err(|e| e.to_string())?;
+                self.zone_images.insert(image_name.to_owned());
+            }
+
+            self.sdk
+                .send_frame(image_name, &initial, &sdk_zones, built.scan_rate)
+                .map_err(|e| e.to_string())?;
+
+            // Replacing the same logical renderer restarts its phase from zero.
+            let previous = self.renders.remove(render_id);
+            if let Some(old) = previous {
+                if old.image_name != image_name
+                    && !self
+                        .renders
+                        .values()
+                        .any(|r| r.image_name == old.image_name)
+                {
+                    let _ = self.sdk.delete_zone_image(&old.image_name);
+                    self.zone_images.remove(&old.image_name);
+                }
+            }
+
+            let fps = fps.clamp(1.0, 120.0);
+            let animated = fx
+                .iter()
+                .any(|node| node.enabled && node.speed.abs() > f32::EPSILON);
+            if !animated {
+                return Ok(RenderEvent {
+                    render_id: render_id.to_owned(),
+                    running: false,
+                    frames: 1,
+                    fps,
+                    error: None,
+                });
+            }
+
+            let now = Instant::now();
+            let frame_interval = Duration::from_secs_f32(1.0 / fps);
+            self.renders.insert(
+                render_id.to_owned(),
+                ActiveRender {
+                    image_name: image_name.to_owned(),
+                    sdk_zones,
+                    base_points: built.points,
+                    fx: fx.to_vec(),
+                    bam: bam.cloned(),
+                    bpm,
+                    fps,
+                    scan_rate: built.scan_rate,
+                    started_at: now,
+                    next_frame: now + frame_interval,
+                    frame_interval,
+                    frames: 1,
+                },
+            );
+
+            return Ok(RenderEvent {
+                render_id: render_id.to_owned(),
+                running: true,
+                frames: 1,
+                fps,
+                error: None,
+            });
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (
+                render_id,
+                image_name,
+                primary_zone,
+                zones,
+                shapes,
+                fx,
+                bam,
+                bpm,
+                fps,
+                settings,
+            );
+            Err("continuous BEYOND SDK rendering is available only on the Windows bridge".into())
+        }
+    }
+
+    fn stop_render(&mut self, render_id: &str) -> RenderEvent {
+        #[cfg(windows)]
+        {
+            if let Some(render) = self.renders.remove(render_id) {
+                return RenderEvent {
+                    render_id: render_id.to_owned(),
+                    running: false,
+                    frames: render.frames,
+                    fps: render.fps,
+                    error: None,
+                };
+            }
+        }
+
+        RenderEvent {
+            render_id: render_id.to_owned(),
+            running: false,
+            frames: 0,
+            fps: 0.0,
+            error: None,
+        }
+    }
+
+    fn render_tick(&mut self) -> Vec<RenderEvent> {
+        #[cfg(windows)]
+        {
+            let now = Instant::now();
+            let due = self
+                .renders
+                .iter()
+                .filter_map(|(id, render)| (render.next_frame <= now).then_some(id.clone()))
+                .collect::<Vec<_>>();
+            let mut events = Vec::new();
+            let mut failed = Vec::new();
+
+            for id in due {
+                let Some(render) = self.renders.get_mut(&id) else {
+                    continue;
+                };
+                let elapsed = now.duration_since(render.started_at).as_secs_f32();
+                let frame = apply_fx(&render.base_points, &render.fx, elapsed, render.bpm)
+                    .and_then(|mut points| {
+                        if let Some(bam) = render.bam.as_ref() {
+                            apply_bam(&mut points, bam).map_err(|e| {
+                                beyond_studio_core::fx::FxError::Unsupported(e.to_string())
+                            })?;
+                        }
+                        Ok(points)
+                    });
+
+                let result = match frame {
+                    Ok(points) => self
+                        .sdk
+                        .send_frame(
+                            &render.image_name,
+                            &points,
+                            &render.sdk_zones,
+                            render.scan_rate,
+                        )
+                        .map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                };
+
+                if let Err(error) = result {
+                    failed.push((id.clone(), error));
+                    continue;
+                }
+
+                render.frames += 1;
+                // Never try to "catch up" a backlog by flooding BEYOND. Missed frames
+                // are dropped and the next deadline is scheduled from now.
+                render.next_frame = now + render.frame_interval;
+            }
+
+            for (id, error) in failed {
+                if let Some(render) = self.renders.remove(&id) {
+                    events.push(RenderEvent {
+                        render_id: id,
+                        running: false,
+                        frames: render.frames,
+                        fps: render.fps,
+                        error: Some(error),
+                    });
+                }
+            }
+
+            return events;
+        }
+
+        #[cfg(not(windows))]
+        {
+            Vec::new()
         }
     }
 
@@ -519,6 +805,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sdk = Arc::new(Mutex::new(sdk_runtime));
     let subscribers: Subscribers = Arc::new(Mutex::new(Vec::new()));
     spawn_feedback_pump(backend.clone(), subscribers.clone());
+    spawn_render_pump(sdk.clone(), subscribers.clone());
 
     let listener = TcpListener::bind(("0.0.0.0", bridge_port))?;
     println!(
@@ -830,6 +1117,58 @@ fn handle_packet(
                 )),
             }
         }
+        ClientPacket::StartRender {
+            request_id,
+            render_id,
+            image_name,
+            primary_zone,
+            zones,
+            shapes,
+            fx,
+            bam,
+            bpm,
+            fps,
+            frame,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.start_render(
+                    &render_id,
+                    &image_name,
+                    primary_zone,
+                    &zones,
+                    &shapes,
+                    &fx,
+                    bam.as_ref(),
+                    bpm,
+                    fps,
+                    &frame,
+                ) {
+                    Ok(event) => Some(render_packet(Some(request_id), event)),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::StopRender {
+            request_id,
+            render_id,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => Some(render_packet(
+                    Some(request_id),
+                    runtime.stop_render(&render_id),
+                )),
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
         ClientPacket::DeleteSdkImage {
             request_id,
             image_name,
@@ -908,6 +1247,28 @@ fn spawn_feedback_pump(backend: SharedBackend, subscribers: Subscribers) {
     });
 }
 
+fn spawn_render_pump(sdk: SharedSdk, subscribers: Subscribers) {
+    thread::spawn(move || loop {
+        let events = {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => runtime.render_tick(),
+                None => Vec::new(),
+            }
+        };
+
+        for event in events {
+            let payload = serde_json::to_string(&render_packet(None, event)).unwrap();
+            subscribers
+                .lock()
+                .unwrap()
+                .retain(|tx| tx.send(payload.clone()).is_ok());
+        }
+
+        thread::sleep(Duration::from_millis(2));
+    });
+}
+
 fn hello_packet(backend: &SharedBackend, sdk: &SharedSdk, beyond_host: String) -> ServerPacket {
     let backend = backend.lock().unwrap();
     let sdk_enabled = sdk.lock().unwrap().is_some();
@@ -976,6 +1337,18 @@ fn send_packet(
     Ok(())
 }
 
+fn render_packet(request_id: Option<String>, event: RenderEvent) -> ServerPacket {
+    ServerPacket::RenderState {
+        protocol: PROTOCOL,
+        request_id,
+        render_id: event.render_id,
+        running: event.running,
+        frames: event.frames,
+        fps: event.fps,
+        error: event.error,
+    }
+}
+
 fn error_packet(request_id: Option<String>, error: String) -> ServerPacket {
     ServerPacket::Error {
         protocol: PROTOCOL,
@@ -1001,6 +1374,10 @@ fn query_address(request_id: &str) -> String {
 
 fn default_bpm() -> f32 {
     120.0
+}
+
+fn default_render_fps() -> f32 {
+    60.0
 }
 
 fn env_u16(name: &str, default: u16) -> u16 {
