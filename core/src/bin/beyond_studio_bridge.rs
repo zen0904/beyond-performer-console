@@ -12,6 +12,9 @@ mod cue_native;
 #[path = "beyond_studio_bridge/cue_mobo.rs"]
 mod cue_mobo;
 
+#[path = "beyond_studio_bridge/cue_memory.rs"]
+mod cue_memory;
+
 
 #[cfg(windows)]
 use beyond_studio_core::{
@@ -103,6 +106,11 @@ enum ClientPacket {
         page: u32,
         slot: u32,
         time_ms: u32,
+    },
+    QueryNativeCueRawFrames {
+        request_id: String,
+        page: u32,
+        slot: u32,
     },
     QueryObject {
         request_id: String,
@@ -323,6 +331,16 @@ enum ServerPacket {
         slot: u32,
         time_ms: u32,
         png_base64: String,
+    },
+    NativeCueRawFrames {
+        protocol: &'static str,
+        request_id: String,
+        page: u32,
+        slot: u32,
+        workspace: String,
+        page_name: String,
+        cue_name: String,
+        frames: Vec<cue_memory::NativeRawFrame>,
     },
     NativeCueThumbnails {
         protocol: &'static str,
@@ -1638,6 +1656,21 @@ fn handle_packet(
             }),
             Err(error) => Some(error_packet(Some(request_id), error)),
         },
+        ClientPacket::QueryNativeCueRawFrames { request_id, page, slot } => {
+            match cue_memory::read_native_raw_cue(page, slot) {
+                Ok(raw) => Some(ServerPacket::NativeCueRawFrames {
+                    protocol: PROTOCOL,
+                    request_id,
+                    page,
+                    slot,
+                    workspace: raw.workspace,
+                    page_name: raw.page_name,
+                    cue_name: raw.cue_name,
+                    frames: raw.frames,
+                }),
+                Err(error) => Some(error_packet(Some(request_id), error)),
+            }
+        }
         ClientPacket::QueryNativeZoneDistribution { request_id, zone } => {
             #[cfg(windows)]
             let result = zone_ui::read_distribution(zone, || {
