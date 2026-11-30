@@ -32,7 +32,7 @@ impl TalkClient {
         let mut out = Self {
             stream,
             echo: EchoMode::None,
-            read_timeout: Duration::from_millis(80),
+            read_timeout: Duration::from_millis(250),
         };
         out.set_echo(EchoMode::Status)?;
         Ok(out)
@@ -45,8 +45,9 @@ impl TalkClient {
     pub fn set_echo(&mut self, mode: EchoMode) -> io::Result<()> {
         self.write_line(&format!("Echo {}", mode as u8))?;
         self.echo = mode;
-        // The Echo command may itself answer if the prior mode already had feedback enabled.
-        let _ = self.read_available();
+        // Drain the greeting and any response to the Echo negotiation together.
+        // Neither belongs to the first application command.
+        self.read_available(false)?;
         Ok(())
     }
 
@@ -60,7 +61,7 @@ impl TalkClient {
         if self.echo == EchoMode::None {
             return Ok(Vec::new());
         }
-        self.read_available()
+        self.read_available(true)
     }
 
     pub fn send_many<'a>(
@@ -80,17 +81,36 @@ impl TalkClient {
         self.stream.flush()
     }
 
-    fn read_available(&mut self) -> io::Result<Vec<String>> {
+    fn read_available(&mut self, require_reply: bool) -> io::Result<Vec<String>> {
         self.stream.set_read_timeout(Some(self.read_timeout))?;
         let mut bytes = Vec::new();
         let mut buf = [0u8; 2048];
 
         loop {
             match self.stream.read(&mut buf) {
-                Ok(0) => break,
+                Ok(0) => {
+                    if bytes.is_empty() || !require_reply {
+                        return Err(io::Error::new(
+                            ErrorKind::UnexpectedEof,
+                            "BEYOND Talk connection closed",
+                        ));
+                    }
+                    break;
+                }
                 Ok(n) => {
                     bytes.extend_from_slice(&buf[..n]);
-                    if bytes.ends_with(b"\r\n") && self.echo == EchoMode::Status {
+                    // Status mode sends OK or one or more ERROR lines. A greeting
+                    // or partial error must never be mistaken for a command ACK.
+                    if require_reply
+                        && self.echo == EchoMode::Status
+                        && bytes.ends_with(b"\r\n")
+                        && String::from_utf8_lossy(&bytes)
+                            .lines()
+                            .any(|s| s.trim() == "OK")
+                        && !String::from_utf8_lossy(&bytes)
+                            .lines()
+                            .any(|s| s.trim_start().starts_with("ERROR"))
+                    {
                         break;
                     }
                 }
@@ -99,12 +119,25 @@ impl TalkClient {
             }
         }
 
-        Ok(String::from_utf8_lossy(&bytes)
-            .split(['\r', '\n'])
+        let complete = bytes.ends_with(b"\r\n");
+        let replies = String::from_utf8_lossy(&bytes)
+            .lines()
             .map(str::trim)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty() && *s != "Welcome to BEYOND!")
             .map(ToOwned::to_owned)
-            .collect())
+            .collect::<Vec<_>>();
+        if require_reply
+            && (!complete
+                || replies.is_empty()
+                || (self.echo == EchoMode::Status
+                    && !replies.iter().any(|s| s == "OK" || s.starts_with("ERROR"))))
+        {
+            return Err(io::Error::new(
+                ErrorKind::TimedOut,
+                "BEYOND Talk did not return a complete command status",
+            ));
+        }
+        Ok(replies)
     }
 }
 
