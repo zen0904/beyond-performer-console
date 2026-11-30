@@ -237,7 +237,7 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
               onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); down(c); }}
               onPointerUp={() => up(c)} onPointerCancel={() => up(c)} onContextMenu={(e) => e.preventDefault()}>
               <span className="cnum">{c.slot}</span>
-              {c.name && <Thumb kind={c.shape} color={c.color} />}
+              {c.name && (c.nativeCueType !== undefined ? <span className="muted" title="Native BEYOND CueType; preview not available">Type {c.nativeCueType}</span> : <Thumb kind={c.shape} color={c.color} />)}
               <span className="cname">{c.name}</span>
             </button>
           );
@@ -266,6 +266,7 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
     <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="modal cue-editor">
         <h3>Edit cue {cue.page}.{cue.slot}</h3>
+        {cue.nativeCueType !== undefined && <span className="muted">BEYOND CueType: {cue.nativeCueType}</span>}
         <div className="ce-grid">
           <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>

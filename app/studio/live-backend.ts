@@ -75,7 +75,7 @@ export class LiveBackend implements Backend {
   private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private pending = new Map<string, Pending>();
   private projectorQueries = new Map<string, number>();
-  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" }>();
+  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" }>();
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
@@ -151,8 +151,12 @@ export class LiveBackend implements Backend {
     if (type === "queryCue") {
       this.cueQueries.set(requestId, {
         page: Number(data.page), slot: Number(data.slot),
-        kind: data.kind as "empty" | "playing" | "captionColor",
+        kind: data.kind as "empty" | "playing" | "captionColor" | "caption" | "brightness",
       });
+    }
+    if (type === "queryObject" && typeof data.property === "string") {
+      const cueType = /^WS\.(\d+)\.(\d+)\.CueType$/.exec(data.property);
+      if (cueType) this.cueQueries.set(requestId, { page: Number(cueType[1]) + 1, slot: Number(cueType[2]) + 1, kind: "cueType" });
     }
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
     if (type === "queryObject" && data.property === "Status.LaserEnabled") this.laserEnabledQueries.add(requestId);
@@ -360,7 +364,10 @@ export class LiveBackend implements Backend {
       lasers: p.lasers ?? this.state.lasers,
       groups: p.groups ?? this.state.groups,
       presets: p.presets ?? this.state.presets,
-      cues: p.cues ?? this.state.cues,
+      cues: p.cues?.map((cue) => {
+        const old = this.state.cues.find((c) => c.page === cue.page && c.slot === cue.slot);
+        return old ? { ...cue, nativeCueType: old.nativeCueType, nativeBrightness: old.nativeBrightness } : cue;
+      }) ?? this.state.cues,
       selection: p.selection ?? this.state.selection,
       touched: p.touched ?? this.state.touched,
       cueMode: p.cueMode ?? this.state.cueMode,
@@ -462,6 +469,7 @@ export class LiveBackend implements Backend {
           if (cue.page !== query.page || cue.slot !== query.slot) return cue;
           if (query.kind === "playing") return { ...cue, running: v > 0.5 };
           if (query.kind === "brightness") return { ...cue, nativeBrightness: v };
+          if (query.kind === "cueType") return { ...cue, nativeCueType: Math.round(v) };
           if (query.kind === "captionColor") {
             const rgb = Math.round(v) & 0xffffff;
             const hex = (n: number) => n.toString(16).padStart(2, "0");
@@ -474,6 +482,7 @@ export class LiveBackend implements Backend {
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "captionColor" }).catch(() => {});
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "caption" }).catch(() => {});
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "brightness" }).catch(() => {});
+          void this.request("queryObject", { property: "WS." + (query.page - 1) + "." + (query.slot - 1) + ".CueType" }).catch(() => {});
         }
       }
     }

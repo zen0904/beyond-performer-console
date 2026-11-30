@@ -39,6 +39,7 @@ export type Cue = {
   running: boolean;
   mode: "toggle" | "flash" | "restart";
   transition: number; // s
+  nativeCueType?: number; // original BEYOND CueType code, read-only
   nativeBrightness?: number; // original BEYOND Cue grid brightness in 0..100
   fadeIn: number; // s
   fadeOut: number; // s
