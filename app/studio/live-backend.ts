@@ -805,16 +805,37 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot,
             frames: packet.frames as NativeCueVectorFrame[],
           }, nativeCuePointError: undefined });
-          const preview = this.state.nativeFramePreview;
-          if (preview?.page === cmd.page && preview.slot === cmd.slot) {
+          // The original BEYOND image has changed: re-read its native
+          // time-zero thumbnail without restarting the playing Cue.
+          try {
             const image = await this.request("queryNativeCueFrame", {
-              page: cmd.page, slot: cmd.slot, timeMs: preview.timeMs,
+              page: cmd.page, slot: cmd.slot, timeMs: 0,
             }, "nativeCueFrame");
             if (typeof image.pngBase64 === "string") {
-              this.emit({ ...this.state, nativeFramePreview: {
-                ...preview, dataUrl: "data:image/png;base64," + image.pngBase64,
-              } });
+              const dataUrl = "data:image/png;base64," + image.pngBase64;
+              const preview = this.state.nativeFramePreview;
+              const active = preview?.page === cmd.page && preview.slot === cmd.slot;
+              this.emit({
+                ...this.state,
+                cues: this.state.cues.map((cue) =>
+                  cue.page === cmd.page && cue.slot === cmd.slot
+                    ? { ...cue, nativeThumbnail: dataUrl } : cue),
+                nativeFramePreview: active && preview.timeMs === 0
+                  ? { ...preview, dataUrl } : preview,
+              });
+              if (active && preview.timeMs !== 0) {
+                const timeline = await this.request("queryNativeCueFrame", {
+                  page: cmd.page, slot: cmd.slot, timeMs: preview.timeMs,
+                }, "nativeCueFrame");
+                if (typeof timeline.pngBase64 === "string") {
+                  this.emit({ ...this.state, nativeFramePreview: {
+                    ...preview, dataUrl: "data:image/png;base64," + timeline.pngBase64,
+                  } });
+                }
+              }
             }
+          } catch (error) {
+            this.log("Native Cue preview: " + (error as Error).message);
           }
         } catch (error) {
           this.emit({ ...this.state, nativeCuePointError: (error as Error).message });

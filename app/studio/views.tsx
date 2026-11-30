@@ -268,11 +268,16 @@ function NativeFrameVectors({ frame, selected, onSelect, preview, onDrag, onDrop
 }) {
   const dragging = useRef<{ index: number; startX: number; startY: number; moved: boolean } | null>(null);
   const locate = (event: React.PointerEvent<SVGSVGElement>) => {
-    const bounds = event.currentTarget.getBoundingClientRect();
+    const svg = event.currentTarget;
+    const pointer = svg.createSVGPoint();
+    pointer.x = event.clientX;
+    pointer.y = event.clientY;
+    const local = pointer.matrixTransform(svg.getScreenCTM()!.inverse());
     const toNative = (v: number) => Math.max(-8000, Math.min(7999.75, v));
-    const x = toNative((event.clientX - bounds.left) / bounds.width * 16384 - 8192);
-    const y = toNative(8192 - (event.clientY - bounds.top) / bounds.height * 16384);
-    return { x: Math.round(x * 4.096) / 4.096, y: Math.round(y * 4.096) / 4.096 };
+    return {
+      x: Math.round(toNative(local.x) * 4.096) / 4.096,
+      y: Math.round(toNative(-local.y) * 4.096) / 4.096,
+    };
   };
   const down = (event: React.PointerEvent<SVGSVGElement>) => {
     if (!frame.points.length) return;

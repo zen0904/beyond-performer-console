@@ -1,6 +1,10 @@
 /* BEYOND Studio — v2 look.
    Near-black blue-grey base, panels separated by tone not borders, one accent blue,
    state colours only where they mean something: green running, amber focused/store, red safety. */
+/* Keep the mobile browser's root body layer from intercepting Studio touches.
+   Studio itself remains the interactive surface. */
+body:has(> .studio){pointer-events:none}
+.studio{pointer-events:auto}
 .studio{
   --bg:#262626; --panel:#2f2f2f; --panel2:#383838; --raise:#444444; --hover:#4f4f4f;
   --cell:#000000; --line:#1c1c1c; --line2:#555555;
