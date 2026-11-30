@@ -146,6 +146,9 @@ mod imp {
     type SendFrameFn =
         unsafe extern "C" fn(*const c_char, i32, *const c_void, *const c_void, i32) -> i32;
     type SetIntFn = unsafe extern "C" fn(i32) -> i32;
+    type MidiFn = unsafe extern "C" fn(u8, u8, u8, u8) -> i32;
+    type SetBufferFn = unsafe extern "C" fn(i32, *const c_void) -> i32;
+    type SetChannelsFn = unsafe extern "C" fn(*const c_void, i32) -> i32;
 
     pub struct BeyondSdk {
         library: Library,
@@ -169,7 +172,7 @@ mod imp {
         }
 
         pub fn dll_version(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldGetDllVersion\0", "ldGetDllVersion")
+            self.call_nonnegative(b"ldbGetDllVersion\0", "ldbGetDllVersion")
         }
 
         pub fn beyond_started(&self) -> Result<bool, SdkError> {
@@ -181,15 +184,15 @@ mod imp {
         }
 
         pub fn beyond_version(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbGetBeyondVersion\0", "ldbGetBeyondVersion")
+            self.call_nonnegative(b"ldbGetBeyondVersion\0", "ldbGetBeyondVersion")
         }
 
         pub fn projector_count(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbGetProjectorCount\0", "ldbGetProjectorCount")
+            self.call_nonnegative(b"ldbGetProjectorCount\0", "ldbGetProjectorCount")
         }
 
         pub fn zone_count(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbGetZoneCount\0", "ldbGetZoneCount")
+            self.call_nonnegative(b"ldbGetZoneCount\0", "ldbGetZoneCount")
         }
 
         pub fn enable_output(&self) -> Result<(), SdkError> {
@@ -210,7 +213,7 @@ mod imp {
                 .map_err(|_| SdkError::InvalidArgument("zone index exceeds i32".into()))?;
             let name = c_image_name(name)?;
             let f: CreateImageFn = self.symbol(b"ldbCreateZoneImage\0", "ldbCreateZoneImage")?;
-            if unsafe { f(zone, name.as_ptr()) } == 0 {
+            if unsafe { f(zone, name.as_ptr()) } <= 0 {
                 return Err(SdkError::CallFailed("ldbCreateZoneImage"));
             }
             Ok(())
@@ -227,7 +230,7 @@ mod imp {
             let name = c_image_name(name)?;
             let f: CreateImageFn =
                 self.symbol(b"ldbCreateProjectorImage\0", "ldbCreateProjectorImage")?;
-            if unsafe { f(index, name.as_ptr()) } == 0 {
+            if unsafe { f(index, name.as_ptr()) } <= 0 {
                 return Err(SdkError::CallFailed("ldbCreateProjectorImage"));
             }
             Ok(())
@@ -276,19 +279,80 @@ mod imp {
                     rate,
                 )
             };
-            if result == 0 {
+            if result <= 0 {
                 return Err(SdkError::CallFailed("ldbSendFrameToImage"));
             }
             Ok(())
         }
 
         pub fn get_timecode_ms(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbGetTimeCode\0", "ldbGetTimeCode")
+            self.call_nonnegative(b"ldbGetTimeCode\0", "ldbGetTimeCode")
         }
 
-        pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<i32, SdkError> {
+        pub fn set_timecode_ms(&self, milliseconds: i32) -> Result<(), SdkError> {
             let f: SetIntFn = self.symbol(b"ldbSetTimeCode\0", "ldbSetTimeCode")?;
-            Ok(unsafe { f(milliseconds) })
+            if unsafe { f(milliseconds) } < 0 {
+                return Err(SdkError::CallFailed("ldbSetTimeCode"));
+            }
+            Ok(())
+        }
+
+        pub fn set_midi_in(
+            &self,
+            command: u8,
+            data1: u8,
+            data2: u8,
+            device_index: u8,
+        ) -> Result<i32, SdkError> {
+            let f: MidiFn = self.symbol(b"ldbSetMidiIn\0", "ldbSetMidiIn")?;
+            let result = unsafe { f(command, data1, data2, device_index) };
+            if result < 0 {
+                return Err(SdkError::CallFailed("ldbSetMidiIn"));
+            }
+            Ok(result)
+        }
+
+        pub fn set_midi_out(
+            &self,
+            command: u8,
+            data1: u8,
+            data2: u8,
+            device_index: u8,
+        ) -> Result<i32, SdkError> {
+            let f: MidiFn = self.symbol(b"ldbSetMidiOut\0", "ldbSetMidiOut")?;
+            let result = unsafe { f(command, data1, data2, device_index) };
+            if result < 0 {
+                return Err(SdkError::CallFailed("ldbSetMidiOut"));
+            }
+            Ok(result)
+        }
+
+        pub fn set_dmx(&self, universe_index: u32, data: &[u8; 512]) -> Result<(), SdkError> {
+            if universe_index > 1 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND SDK DMX universe index must be 0 or 1".into(),
+                ));
+            }
+            let f: SetBufferFn = self.symbol(b"ldbSetDmx\0", "ldbSetDmx")?;
+            let result = unsafe { f(universe_index as i32, data.as_ptr().cast::<c_void>()) };
+            if result <= 0 {
+                return Err(SdkError::CallFailed("ldbSetDmx"));
+            }
+            Ok(())
+        }
+
+        pub fn set_channels(&self, channels: &[f32]) -> Result<(), SdkError> {
+            if channels.len() > 255 {
+                return Err(SdkError::InvalidArgument(
+                    "BEYOND SDK accepts at most 255 channels".into(),
+                ));
+            }
+            let f: SetChannelsFn = self.symbol(b"ldbSetChannels\0", "ldbSetChannels")?;
+            let result = unsafe { f(channels.as_ptr().cast::<c_void>(), channels.len() as i32) };
+            if result <= 0 {
+                return Err(SdkError::CallFailed("ldbSetChannels"));
+            }
+            Ok(())
         }
 
         pub fn timeline_play(&self) -> Result<(), SdkError> {
@@ -299,37 +363,33 @@ mod imp {
             self.require_success(b"ldbTimelineStop\0", "ldbTimelineStop")
         }
 
-        pub fn timeline_quick_save(&self) -> Result<(), SdkError> {
-            self.require_success(b"ldbTimelineQuickSave\0", "ldbTimelineQuickSave")
-        }
-
         pub fn timeline_playing(&self) -> Result<bool, SdkError> {
-            Ok(self.call_no_arg(b"ldbTimelineGetPlaying\0", "ldbTimelineGetPlaying")? != 0)
+            self.call_bool(b"ldbTimelineGetPlaying\0", "ldbTimelineGetPlaying")
         }
 
         pub fn timeline_position_ms(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbTimelineGetPos\0", "ldbTimelineGetPos")
+            self.call_nonnegative(b"ldbTimelineGetPos\0", "ldbTimelineGetPos")
         }
 
         pub fn timeline_duration_ms(&self) -> Result<i32, SdkError> {
-            self.call_no_arg(b"ldbTimelineGetDuration\0", "ldbTimelineGetDuration")
+            self.call_nonnegative(b"ldbTimelineGetDuration\0", "ldbTimelineGetDuration")
         }
 
         pub fn set_timeline_position_ms(&self, ms: i32) -> Result<(), SdkError> {
             let f: SetIntFn = self.symbol(b"ldbTimelineSetPos\0", "ldbTimelineSetPos")?;
-            if unsafe { f(ms) } == 0 {
+            if unsafe { f(ms) } < 0 {
                 return Err(SdkError::CallFailed("ldbTimelineSetPos"));
             }
             Ok(())
         }
 
         pub fn timeline_online(&self) -> Result<bool, SdkError> {
-            Ok(self.call_no_arg(b"ldbTimelineGetOnline\0", "ldbTimelineGetOnline")? != 0)
+            self.call_bool(b"ldbTimelineGetOnline\0", "ldbTimelineGetOnline")
         }
 
         pub fn set_timeline_online(&self, enabled: bool) -> Result<(), SdkError> {
             let f: SetIntFn = self.symbol(b"ldbTimelineSetOnline\0", "ldbTimelineSetOnline")?;
-            if unsafe { f(i32::from(enabled)) } == 0 {
+            if unsafe { f(i32::from(enabled)) } < 0 {
                 return Err(SdkError::CallFailed("ldbTimelineSetOnline"));
             }
             Ok(())
@@ -351,7 +411,7 @@ mod imp {
         ) -> Result<(), SdkError> {
             let name = c_image_name(name)?;
             let f: DeleteImageFn = self.symbol(symbol, label)?;
-            if unsafe { f(name.as_ptr()) } == 0 {
+            if unsafe { f(name.as_ptr()) } <= 0 {
                 return Err(SdkError::CallFailed(label));
             }
             Ok(())
@@ -362,7 +422,7 @@ mod imp {
             symbol: &'static [u8],
             label: &'static str,
         ) -> Result<(), SdkError> {
-            if self.call_no_arg(symbol, label)? == 0 {
+            if self.call_no_arg(symbol, label)? <= 0 {
                 Err(SdkError::CallFailed(label))
             } else {
                 Ok(())
@@ -372,6 +432,23 @@ mod imp {
         fn call_no_arg(&self, symbol: &'static [u8], label: &'static str) -> Result<i32, SdkError> {
             let f: NoArgFn = self.symbol(symbol, label)?;
             Ok(unsafe { f() })
+        }
+
+        fn call_nonnegative(
+            &self,
+            symbol: &'static [u8],
+            label: &'static str,
+        ) -> Result<i32, SdkError> {
+            let value = self.call_no_arg(symbol, label)?;
+            if value < 0 {
+                Err(SdkError::CallFailed(label))
+            } else {
+                Ok(value)
+            }
+        }
+
+        fn call_bool(&self, symbol: &'static [u8], label: &'static str) -> Result<bool, SdkError> {
+            Ok(self.call_nonnegative(symbol, label)? != 0)
         }
 
         fn symbol<T: Copy>(&self, name: &'static [u8], label: &'static str) -> Result<T, SdkError> {

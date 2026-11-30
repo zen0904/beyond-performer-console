@@ -86,6 +86,31 @@ enum ClientPacket {
         request_id: String,
         milliseconds: i32,
     },
+    SdkMidiIn {
+        request_id: String,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        #[serde(default)]
+        device_index: u8,
+    },
+    SdkMidiOut {
+        request_id: String,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        #[serde(default)]
+        device_index: u8,
+    },
+    SdkDmx {
+        request_id: String,
+        universe_index: u32,
+        data: Vec<u8>,
+    },
+    SdkChannels {
+        request_id: String,
+        values: Vec<f32>,
+    },
     StreamFrame {
         request_id: String,
         image_name: String,
@@ -624,12 +649,119 @@ impl SdkRuntime {
         }
     }
 
+    fn set_output_enabled(&mut self, enabled: bool) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            if enabled {
+                self.sdk.enable_output()
+            } else {
+                self.sdk.disable_output()
+            }
+            .map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = enabled;
+            Err("BEYOND SDK output control is Windows-only".into())
+        }
+    }
+
+    fn blackout(&mut self) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk.blackout().map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            Err("BEYOND SDK blackout is Windows-only".into())
+        }
+    }
+
+    fn midi_in(
+        &mut self,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        device_index: u8,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk
+                .set_midi_in(command, data1, data2, device_index)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (command, data1, data2, device_index);
+            Err("BEYOND SDK MIDI input injection is Windows-only".into())
+        }
+    }
+
+    fn midi_out(
+        &mut self,
+        command: u8,
+        data1: u8,
+        data2: u8,
+        device_index: u8,
+    ) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk
+                .set_midi_out(command, data1, data2, device_index)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (command, data1, data2, device_index);
+            Err("BEYOND SDK MIDI output injection is Windows-only".into())
+        }
+    }
+
+    fn dmx(&mut self, universe_index: u32, data: &[u8]) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            let frame: [u8; 512] = data.try_into().map_err(|_| {
+                format!(
+                    "BEYOND SDK DMX requires exactly 512 bytes, got {}",
+                    data.len()
+                )
+            })?;
+            self.sdk
+                .set_dmx(universe_index, &frame)
+                .map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (universe_index, data);
+            Err("BEYOND SDK DMX injection is Windows-only".into())
+        }
+    }
+
+    fn channels(&mut self, values: &[f32]) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk.set_channels(values).map_err(|e| e.to_string())
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = values;
+            Err("BEYOND SDK channel injection is Windows-only".into())
+        }
+    }
+
     fn set_timecode_ms(&mut self, milliseconds: i32) -> Result<(), String> {
         #[cfg(windows)]
         {
             self.sdk
                 .set_timecode_ms(milliseconds)
-                .map(|_| ())
                 .map_err(|e| e.to_string())
         }
 
@@ -663,10 +795,7 @@ impl SdkRuntime {
                         .map_err(|e| e.to_string())?;
                     Ok(true)
                 }
-                TimelineAction::QuickSave => {
-                    self.sdk.timeline_quick_save().map_err(|e| e.to_string())?;
-                    Ok(true)
-                }
+                TimelineAction::QuickSave => Ok(false),
                 TimelineAction::EnableTimecode(_) => Ok(false),
             }
         }
@@ -971,6 +1100,26 @@ fn handle_packet(
                 }
             }
 
+            let sdk_safety = {
+                let mut guard = sdk.lock().unwrap();
+                match (guard.as_mut(), &command) {
+                    (Some(runtime), Command::SetOutputEnabled(enabled)) => {
+                        Some(runtime.set_output_enabled(*enabled))
+                    }
+                    (Some(runtime), Command::SetBlackout(true)) => Some(runtime.blackout()),
+                    _ => None,
+                }
+            };
+            if let Some(result) = sdk_safety {
+                return match result {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id,
+                    }),
+                    Err(e) => Some(error_packet(request_id, e)),
+                };
+            }
+
             match backend.lock().unwrap().send(&command) {
                 Ok(_) => Some(ServerPacket::Ack {
                     protocol: PROTOCOL,
@@ -1071,6 +1220,86 @@ fn handle_packet(
             let mut guard = sdk.lock().unwrap();
             match guard.as_mut() {
                 Some(runtime) => match runtime.set_timecode_ms(milliseconds) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::SdkMidiIn {
+            request_id,
+            command,
+            data1,
+            data2,
+            device_index,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.midi_in(command, data1, data2, device_index) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::SdkMidiOut {
+            request_id,
+            command,
+            data1,
+            data2,
+            device_index,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.midi_out(command, data1, data2, device_index) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::SdkDmx {
+            request_id,
+            universe_index,
+            data,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.dmx(universe_index, &data) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::SdkChannels { request_id, values } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.channels(&values) {
                     Ok(()) => Some(ServerPacket::Ack {
                         protocol: PROTOCOL,
                         request_id: Some(request_id),
