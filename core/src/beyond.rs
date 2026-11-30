@@ -40,6 +40,13 @@ impl Default for BeyondConfig {
     }
 }
 
+/// One decoded OSC return value, preserving BEYOND's numeric and string properties.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct OscFeedback {
+    pub key: String,
+    pub value: serde_json::Value,
+}
+
 pub struct BeyondBackend {
     config: BeyondConfig,
     osc: OscClient,
@@ -197,19 +204,26 @@ impl BeyondBackend {
         ))
     }
 
-    pub fn poll_osc_feedback(&self) -> Result<Vec<Feedback>, SendError> {
+    pub fn poll_osc_feedback(&self) -> Result<Vec<OscFeedback>, SendError> {
         let packets = self.osc.poll().map_err(io_err)?;
         let mut out = Vec::new();
         for msg in packets {
-            // Port 9000 is dedicated to BEYOND's OSC Client output. Keep arbitrary
-            // RegisterOscFeedback addresses instead of filtering only native /b/.
-            let value = msg.args.first().and_then(numeric_arg);
-            if let Some(value) = value {
-                out.push(Feedback {
-                    key: msg.address,
-                    value,
-                });
-            }
+            // The Object Tree's Cue Caption is text, unlike scalar projector/Cue
+            // parameters. Retain the OSC type instead of discarding non-floats.
+            let value = match msg.args.first() {
+                Some(OscArg::Str(text)) => serde_json::Value::String(text.clone()),
+                Some(OscArg::True) => serde_json::json!(true),
+                Some(OscArg::False) => serde_json::json!(false),
+                Some(arg) => match numeric_arg(arg) {
+                    Some(number) => serde_json::json!(number),
+                    None => continue,
+                },
+                None => continue,
+            };
+            out.push(OscFeedback {
+                key: msg.address,
+                value,
+            });
         }
         Ok(out)
     }

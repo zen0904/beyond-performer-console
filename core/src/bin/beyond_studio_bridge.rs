@@ -22,7 +22,7 @@ use beyond_studio_core::{
     projector::{projector_patch_commands, ProjectorPatch},
     safety::SafetyGeometry,
     showfile::{load_show, save_show},
-    Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
+    Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature,
 };
 use serde::{Deserialize, Serialize};
 #[cfg(windows)]
@@ -226,6 +226,7 @@ enum CueQueryKind {
     Playing,
     Empty,
     CaptionColor,
+    Caption,
 }
 
 #[derive(Debug, Serialize)]
@@ -254,7 +255,7 @@ enum ServerPacket {
     },
     Feedback {
         protocol: &'static str,
-        items: Vec<Feedback>,
+        items: Vec<beyond_studio_core::beyond::OscFeedback>,
     },
     FrameSent {
         protocol: &'static str,
@@ -1497,6 +1498,18 @@ fn handle_packet(
                     CueQueryKind::Empty => backend.query_cue_empty(&address, page, slot),
                     CueQueryKind::CaptionColor => {
                         backend.query_cue_caption_color(&address, page, slot)
+                    }
+                    CueQueryKind::Caption => {
+                        if page == 0 || slot == 0 || slot > 256 {
+                            Err(beyond_studio_core::SendError::Transport(
+                                "Cue page/slot out of range".into(),
+                            ))
+                        } else {
+                            backend.query_object(
+                                &address,
+                                &format!("WS.{}.{}.Caption", page - 1, slot - 1),
+                            )
+                        }
                     }
                 }
             };

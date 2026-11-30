@@ -75,7 +75,7 @@ export class LiveBackend implements Backend {
   private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private pending = new Map<string, Pending>();
   private projectorQueries = new Map<string, number>();
-  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" }>();
+  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" }>();
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
@@ -399,16 +399,31 @@ export class LiveBackend implements Backend {
   }
 
   private onFeedback(packet: Packet) {
-    const items = packet.items as Array<{ key: string; value: number }> | undefined;
+    const items = packet.items as Array<{ key: string; value: number | string | boolean }> | undefined;
     if (!Array.isArray(items)) return;
     let state = this.state;
     for (const item of items) {
-      if (!Number.isFinite(item.value)) continue;
       const prefix = "/beyond-studio/query/";
       if (!item.key.startsWith(prefix)) continue;
       const tail = item.key.slice(prefix.length);
       const requestId = tail.split("/")[0];
       if (!requestId.startsWith(this.clientTag + "_")) continue;
+
+      // The BEYOND Object Tree exposes WS.<page>.<slot>.Caption as OSC text.
+      // Keep authoritative labels, rather than pretending every Cue is "Cue N".
+      if (typeof item.value === "string") {
+        const query = this.cueQueries.get(requestId);
+        if (query?.kind === "caption") {
+          this.cueQueries.delete(requestId);
+          state = { ...state, cues: state.cues.map((cue) =>
+            cue.page === query.page && cue.slot === query.slot
+              ? { ...cue, name: item.value as string }
+              : cue,
+          ) };
+        }
+        continue;
+      }
+      if (typeof item.value !== "number" || !Number.isFinite(item.value)) continue;
       const projectorId = this.projectorQueries.get(requestId);
       const field = tail.split("/").at(-1);
       const v = item.value;
@@ -456,6 +471,7 @@ export class LiveBackend implements Backend {
         if (query.kind === "empty" && v < 0.5) {
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "playing" }).catch(() => {});
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "captionColor" }).catch(() => {});
+          void this.request("queryCue", { page: query.page, slot: query.slot, kind: "caption" }).catch(() => {});
         }
       }
     }
