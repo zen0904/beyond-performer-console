@@ -135,6 +135,33 @@ pub fn write_zone_ugc_scalar(
     Ok(actual)
 }
 
+/// Sparse original Mesh corner edit, using BEYOND's own AutoRecalc handling.
+    /// BEYOND may reposition interior nodes when AutoRecalc is enabled. The
+    /// caller must refresh the complete live native Mesh after this operation.
+pub fn write_zone_mesh_corner(
+    zone: u32, field: &str, value: f64, host: &str,
+) -> Result<NativeZoneCalibration, String> {
+    const CORNERS: [&str; 8] = ["ax","ay","bx","by","cx","cy","dx","dy"];
+    if zone == 0 || !CORNERS.contains(&field) || !value.is_finite() {
+        return Err("Invalid BEYOND native Mesh corner or value".into());
+    }
+    let index = zone - 1;
+    let mut patch = serde_json::Map::new();
+    patch.insert("index".into(), json!(index));
+    patch.insert(field.to_owned(), json!(value));
+    let mut ws = connect_native(host)?;
+    request(&mut ws, json!({"Cmd":"mesh","mesh":patch}))?;
+    let actual = fetch_zone_calibration(&mut ws, index)?;
+    let native = actual.mesh[field].as_f64()
+        .ok_or("BEYOND did not return original Mesh corner")?;
+    if (native - value).abs() > 0.05 {
+        return Err(format!(
+            "BEYOND native Mesh did not apply {field}={value}, actual={native}"
+        ));
+    }
+    Ok(actual)
+}
+
 fn fetch_zone_calibration(ws: &mut MoboSocket, index: u32)
     -> Result<NativeZoneCalibration, String>
 {

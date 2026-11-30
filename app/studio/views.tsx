@@ -844,14 +844,32 @@ export function ZonePage({ s, send, be }: P) {
             </div>
           </>}
 
-          {z.nativeMeshCorners && <div className="muted" style={{ marginTop: 8 }}>
-            Native Mesh corners (interior nodes not returned):
-            {(["a", "b", "c", "d"] as const).map((point) => (
-              <span key={point} style={{ marginLeft: 10 }}>
-                {point.toUpperCase()} ({z.nativeMeshCorners![point + "x" as keyof typeof z.nativeMeshCorners]?.toFixed(2)},
-                {z.nativeMeshCorners![point + "y" as keyof typeof z.nativeMeshCorners]?.toFixed(2)})
-              </span>
-            ))}
+          {z.nativeMeshCorners && <div style={{ marginTop: 8 }}>
+            <div className="muted">BEYOND native Mesh corners · AutoRecalc may update interior nodes</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(125px, 1fr))",
+                gap: 6, marginTop: 5 }}>
+              {(["a", "b", "c", "d"] as const).flatMap((point) =>
+                (["x", "y"] as const).map((axis) => {
+                  const field = (point + axis) as
+                    "ax" | "ay" | "bx" | "by" | "cx" | "cy" | "dx" | "dy";
+                  const current = z.nativeMeshCorners![field];
+                  return <label className="muted" key={field}>
+                    {point.toUpperCase()} {axis.toUpperCase()} (%)
+                    <input key={field + "-" + current.toFixed(3)} type="number"
+                      step="any" style={{ display: "block", width: "100%", marginTop: 3 }}
+                      defaultValue={current.toFixed(3)}
+                      onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                      onBlur={(e) => {
+                        const next = e.currentTarget.valueAsNumber;
+                        e.currentTarget.value = current.toFixed(3);
+                        if (Number.isFinite(next) && Math.abs(next - current) > 0.0001) {
+                          send({ t: "setZoneMeshCorner", zone: zid, field, value: next });
+                        }
+                      }} />
+                  </label>;
+                })
+              )}
+            </div>
           </div>}
           {z.nativeUgc && <div style={{ display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 6, marginTop: 8 }}>

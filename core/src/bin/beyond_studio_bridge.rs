@@ -156,6 +156,12 @@ enum ClientPacket {
         field: String,
         value: f64,
     },
+    SetNativeZoneMeshCorner {
+        request_id: String,
+        zone: u32,
+        field: String,
+        value: f64,
+    },
     SetNativeZoneProjector {
         request_id: String,
         zone: u32,
@@ -1986,6 +1992,15 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
+        ClientPacket::SetNativeZoneMeshCorner {
+            request_id, zone, field, value,
+        } => match cue_mobo::write_zone_mesh_corner(zone, &field, value, beyond_host) {
+            Ok(native) => Some(ServerPacket::NativeZoneCalibration {
+                protocol: PROTOCOL,
+                request_id, zone, ugc: native.ugc, mesh: native.mesh,
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
         ClientPacket::SetNativeZoneUgc {
             request_id, zone, field, value,
         } => match cue_mobo::write_zone_ugc_scalar(zone, &field, value, beyond_host) {

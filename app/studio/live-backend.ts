@@ -1054,6 +1054,16 @@ export class LiveBackend implements Backend {
         await this.readNativeMeshNodes(cmd.zone);
         return;
       }
+      case "setZoneMeshCorner": {
+        const packet = await this.request("setNativeZoneMeshCorner", {
+          zone: cmd.zone, field: cmd.field, value: cmd.value,
+        }, "nativeZoneCalibration");
+        this.applyNativeCalibration(cmd.zone, packet);
+        // BEYOND AutoRecalc may move other Mesh nodes; read the entire
+        // original grid, not just the requested corner.
+        await this.readNativeMeshNodes(cmd.zone);
+        return;
+      }
       case "setZoneUgc": {
         const field = cmd.field.charAt(0).toLowerCase() + cmd.field.slice(1);
         const packet = await this.request("setNativeZoneUgc",
