@@ -3,6 +3,7 @@ use beyond_studio_core::{
     bam::apply_bam,
     framegen::build_frame,
     fx::apply_fx,
+    safety::apply_safety_geometry,
     sdk::{BeyondSdk, ScanRate, SdkImagePoint},
 };
 use beyond_studio_core::{
@@ -13,6 +14,7 @@ use beyond_studio_core::{
     programmer::{
         LaserChange, ProgrammerCommand, ProgrammerEngine, ProgrammerResult, ProgrammerState,
     },
+    safety::SafetyGeometry,
     showfile::{load_show, save_show},
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
 };
@@ -131,6 +133,8 @@ enum ClientPacket {
         #[serde(default)]
         bam: Option<BamMap>,
         #[serde(default)]
+        safety: Option<SafetyGeometry>,
+        #[serde(default)]
         time_seconds: f32,
         #[serde(default = "default_bpm")]
         bpm: f32,
@@ -147,6 +151,8 @@ enum ClientPacket {
         fx: Vec<FxNode>,
         #[serde(default)]
         bam: Option<BamMap>,
+        #[serde(default)]
+        safety: Option<SafetyGeometry>,
         #[serde(default = "default_bpm")]
         bpm: f32,
         #[serde(default = "default_render_fps")]
@@ -301,6 +307,7 @@ struct ActiveRender {
     base_points: Vec<SdkImagePoint>,
     fx: Vec<FxNode>,
     bam: Option<BamMap>,
+    safety: Option<SafetyGeometry>,
     bpm: f32,
     fps: f32,
     scan_rate: ScanRate,
@@ -363,6 +370,7 @@ impl SdkRuntime {
         shapes: &[ShapeObj],
         fx: &[FxNode],
         bam: Option<&BamMap>,
+        safety: Option<&SafetyGeometry>,
         time_seconds: f32,
         bpm: f32,
         settings: &FrameSettings,
@@ -391,6 +399,9 @@ impl SdkRuntime {
                 apply_fx(&built.points, fx, time_seconds, bpm).map_err(|e| e.to_string())?;
             if let Some(bam) = bam {
                 apply_bam(&mut points, bam).map_err(|e| e.to_string())?;
+            }
+            if let Some(safety) = safety {
+                apply_safety_geometry(&mut points, safety).map_err(|e| e.to_string())?;
             }
 
             if !self.zone_images.contains(image_name) {
@@ -428,6 +439,7 @@ impl SdkRuntime {
                 shapes,
                 fx,
                 bam,
+                safety,
                 time_seconds,
                 bpm,
                 settings,
@@ -448,6 +460,7 @@ impl SdkRuntime {
         shapes: &[ShapeObj],
         fx: &[FxNode],
         bam: Option<&BamMap>,
+        safety: Option<&SafetyGeometry>,
         bpm: f32,
         fps: f32,
         settings: &FrameSettings,
@@ -475,6 +488,9 @@ impl SdkRuntime {
             let mut initial = apply_fx(&built.points, fx, 0.0, bpm).map_err(|e| e.to_string())?;
             if let Some(bam) = bam {
                 apply_bam(&mut initial, bam).map_err(|e| e.to_string())?;
+            }
+            if let Some(safety) = safety {
+                apply_safety_geometry(&mut initial, safety).map_err(|e| e.to_string())?;
             }
 
             if !self.zone_images.contains(image_name) {
@@ -526,6 +542,7 @@ impl SdkRuntime {
                     base_points: built.points,
                     fx: fx.to_vec(),
                     bam: bam.cloned(),
+                    safety: safety.cloned(),
                     bpm,
                     fps,
                     scan_rate: built.scan_rate,
@@ -555,6 +572,7 @@ impl SdkRuntime {
                 shapes,
                 fx,
                 bam,
+                safety,
                 bpm,
                 fps,
                 settings,
@@ -607,6 +625,11 @@ impl SdkRuntime {
                     .and_then(|mut points| {
                         if let Some(bam) = render.bam.as_ref() {
                             apply_bam(&mut points, bam).map_err(|e| {
+                                beyond_studio_core::fx::FxError::Unsupported(e.to_string())
+                            })?;
+                        }
+                        if let Some(safety) = render.safety.as_ref() {
+                            apply_safety_geometry(&mut points, safety).map_err(|e| {
                                 beyond_studio_core::fx::FxError::Unsupported(e.to_string())
                             })?;
                         }
@@ -1365,6 +1388,7 @@ fn handle_packet(
             shapes,
             fx,
             bam,
+            safety,
             time_seconds,
             bpm,
             frame,
@@ -1379,6 +1403,7 @@ fn handle_packet(
                         &shapes,
                         &fx,
                         bam.as_ref(),
+                        safety.as_ref(),
                         time_seconds,
                         bpm,
                         &frame,
@@ -1409,6 +1434,7 @@ fn handle_packet(
             shapes,
             fx,
             bam,
+            safety,
             bpm,
             fps,
             frame,
@@ -1423,6 +1449,7 @@ fn handle_packet(
                     &shapes,
                     &fx,
                     bam.as_ref(),
+                    safety.as_ref(),
                     bpm,
                     fps,
                     &frame,
