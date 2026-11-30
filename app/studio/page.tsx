@@ -3,22 +3,26 @@ import React, { useEffect, useState } from "react";
 import "./studio.css";
 import { useStudio } from "./store";
 import { StageView } from "./stage";
-import { PAGES, StatusStrip, Toolbar, type Page } from "./chrome";
 import {
   AttributeBar, CueGrid, FilePage, FxEditor, LivePage, PresetPool, ProjectorPage, QuickFxPool,
-  SafetyPage, SelectionBar, ShapeEditor, TimelinePage, ZonePage,
+  SafetyPage, SelectionBar, ShapeEditor, StatusBar, TimelinePage, ZonePage,
 } from "./views";
+
+const PAGES = [
+  ["program", "Program", "F1"], ["cues", "Cues", "F2"], ["quickfx", "QuickFX", "F3"], ["shape", "Shape", "F4"],
+  ["fx", "Effects", "F5"], ["zones", "Zones", "F6"], ["projectors", "Projectors", "F7"], ["live", "Live Ctrl", "F8"],
+  ["timeline", "Timeline", "F9"], ["safety", "Safety", "F10"], ["file", "File", "F11"],
+] as const;
+type Page = (typeof PAGES)[number][0];
 
 export default function Studio() {
   const [s, send, be] = useStudio();
   const [page, setPage] = useState<Page>("program");
   const [layout, setLayout] = useState<"touch" | "desk">("touch");
-  const [rtab, setRtab] = useState<"live" | "presets">("live");
 
   useEffect(() => {
     const q = new URLSearchParams(window.location.search).get("layout");
     const coarse = window.matchMedia("(pointer: coarse)").matches;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one-time device detection after mount
     setLayout(q === "desk" || q === "touch" ? q : coarse || window.innerWidth < 1500 ? "touch" : "desk");
   }, []);
 
@@ -43,30 +47,22 @@ export default function Studio() {
 
   const P = { s, send, be };
   const desk = layout === "desk";
-  const rightPanel = (
-    <div className="rp">
-      <div className="rp-tabs">
-        <button className={rtab === "live" ? "on" : ""} onClick={() => setRtab("live")}>Live Control</button>
-        <button className={rtab === "presets" ? "on" : ""} onClick={() => setRtab("presets")}>Presets</button>
-      </div>
-      <div className="rp-body">{rtab === "live" ? <AttributeBar {...P} /> : <PresetPool {...P} columns={desk ? 4 : 3} slots={desk ? 32 : 18} />}</div>
-    </div>
-  );
-
   let main: React.ReactNode;
   switch (page) {
     case "program":
       main = desk ? (
         <div className="program desk">
           <SelectionBar {...P} vertical />
-          <CueGrid {...P} cols={8} rows={6} />
-          <div className="rcol"><div className="rcol-preview"><StageView s={s} send={send} compact /></div>{rightPanel}</div>
+          <div className="center"><StageView s={s} send={send} /><CueGrid {...P} cols={10} rows={2} /></div>
+          <PresetPool {...P} columns={4} slots={32} />
+          <AttributeBar {...P} />
         </div>
       ) : (
         <div className="program touch">
           <SelectionBar {...P} vertical />
           <div className="center"><StageView s={s} send={send} compact /></div>
-          {rightPanel}
+          <PresetPool {...P} columns={3} slots={18} />
+          <AttributeBar {...P} />
         </div>
       );
       break;
@@ -84,9 +80,15 @@ export default function Studio() {
 
   return (
     <div className={`studio ${layout}`}>
-      <Toolbar {...P} page={page} setPage={setPage} layout={layout} setLayout={setLayout} />
+      <StatusBar {...P} layout={layout} setLayout={setLayout} />
+      <nav className="pagenav">
+        {PAGES.map(([k, l, key]) => (
+          <button key={k} className={`${page === k ? "on" : ""} ${k === "safety" ? "safety-tab" : ""}`} onClick={() => setPage(k)}>
+            {l}{desk && <small>{key}</small>}
+          </button>
+        ))}
+      </nav>
       <main className="pagebody">{main}</main>
-      <StatusStrip {...P} />
     </div>
   );
 }
