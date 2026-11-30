@@ -46,8 +46,6 @@ export type Command =
   | { t: "queryZoneGeometry"; zone: number }
   | { t: "queryZoneUgc"; zone: number }
   | { t: "queryZoneMeshNodes"; zone: number }
-  | { t: "setZoneMeshCorner"; zone: number;
-      field: "ax" | "ay" | "bx" | "by" | "cx" | "cy" | "dx" | "dy"; value: number }
   | { t: "setZoneUgc"; zone: number; field: NativeUgcField; value: number }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
@@ -174,7 +172,6 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "queryZoneGeometry":
     case "queryZoneUgc":
     case "queryZoneMeshNodes":
-    case "setZoneMeshCorner":
     case "setZoneUgc":
     case "setNativeCuePoint":
     case "insertNativeCuePoint":
