@@ -76,6 +76,8 @@ export class LiveBackend implements Backend {
   private projectorQueries = new Map<string, number>();
   private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" }>();
   private masterQueries = new Set<string>();
+  // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
+  private laserEnabledQueries = new Set<string>();
   private cuePages = new Set<number>();
   private showsDirectory = "";
   private statusTimer: ReturnType<typeof setInterval> | null = null;
@@ -106,7 +108,11 @@ export class LiveBackend implements Backend {
       }
       if (p.requestId && this.pending.has(p.requestId)) {
         const req = this.pending.get(p.requestId)!;
-        if (p.type === "error") { this.pending.delete(p.requestId); req.reject(new Error(p.error ?? "BEYOND error")); }
+        if (p.type === "error") {
+          this.pending.delete(p.requestId);
+          this.laserEnabledQueries.delete(p.requestId);
+          req.reject(new Error(p.error ?? "BEYOND error"));
+        }
         else if (p.type === req.kind) { this.pending.delete(p.requestId); req.resolve(p); }
         return;
       }
@@ -123,6 +129,7 @@ export class LiveBackend implements Backend {
       this.projectorQueries.clear();
       this.cueQueries.clear();
       this.masterQueries.clear();
+      this.laserEnabledQueries.clear();
       this.cuePages.clear();
       if (this.renderTimer) clearTimeout(this.renderTimer);
       this.renderTimer = null;
@@ -142,6 +149,7 @@ export class LiveBackend implements Backend {
       });
     }
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
+    if (type === "queryObject" && data.property === "Status.LaserEnabled") this.laserEnabledQueries.add(requestId);
     return new Promise((resolve, reject) => {
       this.pending.set(requestId, { kind, resolve, reject });
       this.socket!.send(JSON.stringify({ protocol: PROTOCOL, type, requestId, ...data }));
@@ -187,8 +195,13 @@ export class LiveBackend implements Backend {
       void this.request("queryProjector", { id }).catch((e: Error) => this.log("Projector " + id + " " + e.message));
     }
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
+    void this.queryLaserEnabled();
     this.loadCuePage(1);
     void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
+  }
+
+  private async queryLaserEnabled() {
+    await this.request("queryObject", { property: "Status.LaserEnabled" });
   }
 
   private async pollSdkStatus() {
@@ -196,6 +209,7 @@ export class LiveBackend implements Backend {
     this.statusPolling = true;
     try {
       const sdk = await this.request("sdkStatus", {}, "sdkStatus");
+      void this.queryLaserEnabled().catch(() => {});
       const state = this.state;
       const nextTimeline = {
         ...state.timeline,
@@ -361,6 +375,9 @@ export class LiveBackend implements Backend {
       } else if (this.masterQueries.has(requestId)) {
         this.masterQueries.delete(requestId);
         state = { ...state, master: { ...state.master, brightness: v / 100 } };
+      } else if (this.laserEnabledQueries.has(requestId)) {
+        this.laserEnabledQueries.delete(requestId);
+        state = { ...state, safety: { ...state.safety, outputEnabled: v > 0.5 } };
       } else if (this.cueQueries.has(requestId)) {
         const query = this.cueQueries.get(requestId)!;
         this.cueQueries.delete(requestId);
@@ -513,10 +530,33 @@ export class LiveBackend implements Backend {
         if (cmd.patch.audienceScanning !== undefined) {
           throw new Error("Audience-scanning enable is not wired to the hardware safety system");
         }
-        if (cmd.patch.outputEnabled !== undefined) await c("setOutputEnabled", cmd.patch.outputEnabled);
-        if (cmd.patch.blackout !== undefined) await c("setBlackout", cmd.patch.blackout);
-        this.apply(cmd);
-        if ("bam" in cmd.patch || "masks" in cmd.patch || "safeArea" in cmd.patch) this.scheduleRender();
+        const { outputEnabled, blackout, ...localPatch } = cmd.patch;
+        if (outputEnabled !== undefined) {
+          await c("setOutputEnabled", outputEnabled);
+          // SDK success means the command arrived, not that the laser enable state changed.
+          // The real state is read back from Status.LaserEnabled, discovered by BeyondWing.
+          await this.queryLaserEnabled();
+        }
+        if (blackout === true) {
+          if (this.renderTimer) clearTimeout(this.renderTimer);
+          this.renderTimer = null;
+          await this.renderQueue;
+          if (this.renderActive) {
+            const imageName = "ZEN_Studio_Live";
+            await this.request("stopRender", { renderId: imageName }, "renderState");
+            await this.request("deleteSdkImage", { imageName });
+            this.renderActive = false;
+          }
+          // BEYOND BlackOut is a one-shot, not an ON/OFF latch.
+          await c("setBlackout", true);
+          this.log("BEYOND BlackOut triggered");
+        }
+        if (Object.keys(localPatch).length) {
+          this.apply({ t: "setSafety", patch: localPatch });
+        }
+        if ("bam" in localPatch || "masks" in localPatch || "safeArea" in localPatch) {
+          this.scheduleRender();
+        }
         return;
       }
       case "setPause": await c("setPause", cmd.on); break;

@@ -739,7 +739,7 @@ export function SafetyPage({ s, send, be }: P) {
           Laser Output<b>{sf.outputEnabled ? "Enabled" : "Disabled"}</b>
         </button>
         <button className={`big-safety bo ${sf.blackout ? "armed" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !sf.blackout } })}>
-          Blackout<b>{sf.blackout ? "ON" : "OFF"}</b>
+          Blackout<b>TRIGGER</b>
         </button>
       </div>
       <div className="safety-cols">
@@ -1030,7 +1030,7 @@ export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; 
       <button className="st layout" onClick={() => setLayout(layout === "touch" ? "desk" : "touch")}>{layout === "touch" ? "Touch" : "Desk"} ⇄</button>
       <button className={`st pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>Pause</button>
       <button className={`st bo ${s.safety.blackout ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { blackout: !s.safety.blackout } })}>Blackout</button>
-      <button className={`st out ${s.safety.outputEnabled ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !s.safety.outputEnabled } })}>{s.safety.outputEnabled ? "Lasers On" : "Lasers Off"}</button>
+      <button className={`st out ${s.safety.outputEnabled ? "on" : ""}`} onClick={() => send({ t: "setSafety", patch: { outputEnabled: !s.safety.outputEnabled } })}>{s.safety.outputEnabled ? "Laser Enabled" : "Laser Disabled"}</button>
     </div>
   );
 }

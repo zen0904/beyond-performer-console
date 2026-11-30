@@ -37,6 +37,8 @@ const MAIN_GRID_RELEASE_GUARD_MS = 450;
 let socket: WebSocket | null = null;
 let state: TransportState = "disconnected";
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let laserEnabledTimer: ReturnType<typeof setInterval> | null = null;
+let nativeRequestNumber = 0;
 let listenersInstalled = false;
 let cacheLoaded = false;
 const feedbackCache = new Map<string, FeedbackItem>();
@@ -173,7 +175,10 @@ function directBridgeUrl(): string | null {
     return `ws://${window.location.host}/ws`;
   }
 
-  return null;
+  // Original Performer Console shares the native Windows Rust Bridge with Studio.
+  // Legacy MIDI mappings and soft takeover remain unchanged.
+  const host = window.location.hostname.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
+  return "ws://" + host + ":8766/ws";
 }
 
 function scheduleReconnect() {
@@ -367,15 +372,45 @@ function applyMidiFeedback(bytes: number[]) {
   }
 }
 
+function isNativeBridge() {
+  return socket?.url.includes(":8766/ws") ?? false;
+}
+
+function queryNativeLaserEnabled() {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return;
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "queryObject",
+    requestId: "performer-laser-" + ++nativeRequestNumber,
+    property: "Status.LaserEnabled",
+  }));
+}
+
 function handleBridgeMessage(raw: string) {
   try {
     const message = JSON.parse(raw) as {
       type?: string;
       midi?: number[];
+      requestId?: string;
+      error?: string;
+      items?: { key: string; value: number }[];
     };
 
     if (message.type === "midi" && Array.isArray(message.midi)) {
       applyMidiFeedback(message.midi);
+    } else if (message.type === "feedback" && Array.isArray(message.items)) {
+      for (const { key, value } of message.items) {
+        if (!key.startsWith("/beyond-studio/query/performer-laser-")) continue;
+        const active = value > 0.5;
+        const controls: FeedbackItem[] = [{
+          id: "MASTER-4", sourceId: "MASTER-ENABLE",
+          active, value: active ? 127 : 0,
+          color: feedbackColor("MASTER-ENABLE", active),
+        }];
+        cacheFeedback(controls);
+        dispatchFeedback(controls);
+      }
+    } else if (message.type === "error" && message.requestId?.startsWith("performer-midi-")) {
+      console.error("BEYOND native MIDI:", message.error);
     }
   } catch {
     // The bridge may also emit diagnostic strings.
@@ -438,6 +473,11 @@ function connectDirect() {
 
     socket.onopen = () => {
       dispatchTransportState("connected");
+      if (isNativeBridge()) {
+        queryNativeLaserEnabled();
+        if (laserEnabledTimer) clearInterval(laserEnabledTimer);
+        laserEnabledTimer = setInterval(queryNativeLaserEnabled, 1000);
+      }
     };
 
     socket.onmessage = (event) => {
@@ -449,6 +489,8 @@ function connectDirect() {
     };
 
     socket.onclose = () => {
+      if (laserEnabledTimer) clearInterval(laserEnabledTimer);
+      laserEnabledTimer = null;
       socket = null;
       dispatchTransportState("disconnected");
       scheduleReconnect();
@@ -589,7 +631,17 @@ function sendMidi(midi: number[]): boolean {
     return false;
   }
 
-  socket.send(JSON.stringify({ type: "midi", midi }));
+  if (isNativeBridge()) {
+    // Performer Console notes/CC now use the already running native SDK MIDI-in
+    // endpoint instead of requiring a second Windows MIDI bridge.
+    socket.send(JSON.stringify({
+      protocol: "beyond-studio/v1", type: "sdkMidiIn",
+      requestId: "performer-midi-" + ++nativeRequestNumber,
+      command: midi[0], data1: midi[1], data2: midi[2], deviceIndex: 0,
+    }));
+  } else {
+    socket.send(JSON.stringify({ type: "midi", midi }));
+  }
   return true;
 }
 
