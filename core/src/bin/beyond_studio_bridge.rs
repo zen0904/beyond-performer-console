@@ -1776,11 +1776,18 @@ fn capabilities(backend: &BeyondBackend, sdk_enabled: bool) -> Vec<CapabilityIte
         .iter()
         .copied()
         .map(|feature| {
-            let capability = if feature == Feature::Workspace {
+            let capability = if matches!(
+                feature,
+                Feature::Presets | Feature::Cues | Feature::Workspace
+            ) {
                 Capability::Supported
             } else if matches!(
                 feature,
-                Feature::ShapeEditor | Feature::FxEditor | Feature::Bam | Feature::Timecode
+                Feature::ShapeEditor
+                    | Feature::FxEditor
+                    | Feature::Bam
+                    | Feature::Safety
+                    | Feature::Timecode
             ) && sdk_enabled
             {
                 Capability::Supported
