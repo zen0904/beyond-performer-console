@@ -744,8 +744,18 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
-      case "setZoneRouting":
-        throw new Error("BEYOND zone-to-projector routing is not connected yet");
+      case "setZoneRouting": {
+        const projector = cmd.projectorIds[0];
+        if (cmd.projectorIds.length !== 1 || projector === undefined) {
+          throw new Error("BEYOND native primary routing requires one projector");
+        }
+        await this.request("setNativeZoneProjector", { zone: cmd.zone, projectorIndex: projector });
+        // BEYOND's own Zone is the source of truth; don't apply a local-only route.
+        await this.request("queryObject", {
+          property: "Zone." + (cmd.zone - 1) + ".ProjectorIndex",
+        });
+        return;
+      }
       case "saveWorkspace":
         await this.saveStudioShow(cmd.as ?? this.state.workspace.name);
         return;

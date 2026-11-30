@@ -81,6 +81,12 @@ impl BeyondBackend {
         self.osc.local_addr()
     }
 
+    /// Open BEYOND's original Projection Zones dialog. Zone-to-projector
+    /// assignments are persisted by that dialog, not the generic /b/ setter.
+    pub fn open_projection_zones_dialog(&self) -> Result<(), SendError> {
+        self.send_osc("/beyond/general/ProjectionZonesDialog", vec![])
+    }
+
     /// Direct BEYOND object gateway. Example property "Master.Brightness" becomes
     /// OSC address "/b/master/brightness" and receives native /b/ feedback.
     pub fn set_object_f32(&self, property: &str, value: f32) -> Result<(), SendError> {

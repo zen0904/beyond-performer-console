@@ -3,6 +3,10 @@
 mod midi_feedback;
 
 #[cfg(windows)]
+#[path = "beyond_studio_bridge/zone_ui.rs"]
+mod zone_ui;
+
+#[cfg(windows)]
 use beyond_studio_core::{
     bam::apply_bam,
     framegen::build_frame,
@@ -86,6 +90,11 @@ enum ClientPacket {
     QueryObject {
         request_id: String,
         property: String,
+    },
+    SetNativeZoneProjector {
+        request_id: String,
+        zone: u32,
+        projector_index: u32,
     },
     SetCueBrightness {
         request_id: String,
@@ -1544,6 +1553,27 @@ fn handle_packet(
                     request_id: Some(request_id),
                 }),
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
+            }
+        }
+        ClientPacket::SetNativeZoneProjector {
+            request_id,
+            zone,
+            projector_index,
+        } => {
+            #[cfg(windows)]
+            let result = zone_ui::set_primary_projector(zone, projector_index, || {
+                backend.lock().unwrap().open_projection_zones_dialog()
+                    .map_err(|e| format!("{e:?}"))
+            });
+            #[cfg(not(windows))]
+            let result: Result<(), String> =
+                Err("Native Zone routing requires BEYOND on Windows".into());
+            match result {
+                Ok(()) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL,
+                    request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
         ClientPacket::SetCueBrightness {

@@ -576,7 +576,10 @@ export function ZonePage({ s, send, be }: P) {
           <span className="re-label">Output to</span>
           {s.projectors.map((p) => (
             <Btn key={p.id} on={z.projectorIds.includes(p.id)} title={p.online ? "online" : "offline"}
-              onClick={() => send({ t: "setZoneRouting", zone: zid, projectorIds: z.projectorIds.includes(p.id) ? z.projectorIds.filter((x) => x !== p.id) : [...z.projectorIds, p.id] })}>
+              onClick={() => send({ t: "setZoneRouting", zone: zid,
+                projectorIds: be.name === "Windows / BEYOND native"
+                  ? [p.id]
+                  : z.projectorIds.includes(p.id) ? z.projectorIds.filter((x) => x !== p.id) : [...z.projectorIds, p.id] })}>
               {p.online ? "" : "⚠ "}{p.name}
             </Btn>
           ))}
