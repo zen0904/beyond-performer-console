@@ -161,6 +161,22 @@ pub struct NativeRawFrame {
     pub raw_base64: String,
 }
 
+/// BEYOND 5.5 native Free-form Mesh grid, in original XY units (±32767).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeMeshPoint {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeZoneMeshGrid {
+    pub cols: u32,
+    pub rows: u32,
+    pub points: Vec<NativeMeshPoint>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeRawCue {
@@ -168,6 +184,11 @@ pub struct NativeRawCue {
     pub page_name: String,
     pub cue_name: String,
     pub frames: Vec<NativeRawFrame>,
+}
+
+#[cfg(not(windows))]
+pub fn read_native_zone_mesh(_zone: u32) -> Result<NativeZoneMeshGrid, String> {
+    Err("Original BEYOND Mesh memory requires Windows".into())
 }
 
 #[cfg(not(windows))]
@@ -201,7 +222,7 @@ pub fn save_native_workspace() -> Result<(String, u64), String> {
 mod windows {
     use super::{
         decode_pangolin_0x65, encode_pangolin_0x65, NativePointEdit, NativePointXY,
-        NativeRawCue, NativeRawFrame,
+        NativeRawCue, NativeRawFrame, NativeZoneMeshGrid, NativeMeshPoint,
     };
     use std::{
         ffi::c_void,
@@ -538,6 +559,136 @@ mod windows {
         let (_, pointer) = best.ok_or("BEYOND 5.5 native Workspace not found")?;
         *cached = Some((pid, pointer));
         Ok(pointer)
+    }
+
+    // BEYOND 5.5 Build 2030 Delphi RTTI VMTs, original executable base 0x400000.
+    // The active TlxZoneList owns the ordered 1-based native Zone instances.
+    const ZONE_LIST_VMT: u64 = 0x023c_fe68;
+    const ZONE_VMT: u64 = 0x023c_d090;
+    const MESH_VMT: u64 = 0x013e_1710;
+    static CACHED_ZONE_LIST: OnceLock<Mutex<Option<(u32, usize)>>> = OnceLock::new();
+
+    fn valid_zone_list(process: &Process, address: usize) -> Option<u32> {
+        if u64_at(process, address)? != ZONE_LIST_VMT {
+            return None;
+        }
+        // TlxZoneList.FList (TList) and Count: validated against the real
+        // running BEYOND instance with two separate Zones on 2026-12-01.
+        let list = u64_at(process, address + 0xc0)? as usize;
+        let count = u32_at(process, address + 0xc8)?;
+        if count == 0 || count > 256 || list < 0x10000 {
+            return None;
+        }
+        for index in 0..count {
+            let zone = u64_at(process, list + index as usize * 8)? as usize;
+            if u64_at(process, zone)? != ZONE_VMT {
+                return None;
+            }
+            let mesh = u64_at(process, zone + 0x10c)? as usize;
+            if u64_at(process, mesh)? != MESH_VMT {
+                return None;
+            }
+        }
+        Some(count)
+    }
+
+    fn native_zone_list(process: &Process, pid: u32) -> Result<usize, String> {
+        let cache = CACHED_ZONE_LIST.get_or_init(|| Mutex::new(None));
+        let mut cached = cache.lock().map_err(|e| e.to_string())?;
+        if let Some((saved_pid, address)) = *cached {
+            if saved_pid == pid && valid_zone_list(process, address).is_some() {
+                return Ok(address);
+            }
+        }
+        let mut address = 0x10000usize;
+        let needle = ZONE_LIST_VMT.to_le_bytes();
+        let mut best: Option<(u32, usize)> = None;
+        while address < 0x7fff_0000_0000 {
+            let mut info: MemoryInfo = unsafe { mem::zeroed() };
+            if unsafe {
+                VirtualQueryEx(process.0, address as *const c_void, &mut info,
+                    mem::size_of::<MemoryInfo>())
+            } == 0 { break; }
+            let base = info.base as usize;
+            let next = base.saturating_add(info.region_size);
+            if next <= address { break; }
+            address = next;
+            // Heap instances only. Ignore VMT constants embedded in the
+            // executable image itself; all access is strictly read-only.
+            if info.state != 0x1000 || info.kind != 0x20000
+                || info.protect & 0x101 != 0 || info.protect & 0x08 != 0
+            { continue; }
+            let mut offset = 0usize;
+            while offset < info.region_size {
+                let size = (2 * 1024 * 1024).min(info.region_size - offset);
+                let block = read(process, base + offset, size);
+                for i in (0..block.len().saturating_sub(7)).step_by(8) {
+                    if block[i..i + 8] == needle {
+                        let candidate = base + offset + i;
+                        if let Some(count) = valid_zone_list(process, candidate) {
+                            if best.is_none_or(|(n, _)| count > n) {
+                                best = Some((count, candidate));
+                            }
+                        }
+                    }
+                }
+                offset += size;
+            }
+        }
+        let (_, pointer) = best.ok_or("BEYOND native ZoneList not found")?;
+        *cached = Some((pid, pointer));
+        Ok(pointer)
+    }
+
+    pub fn read_native_zone_mesh(zone: u32) -> Result<NativeZoneMeshGrid, String> {
+        let pid = beyond_pid()?;
+        let h = unsafe { OpenProcess(0x0410, 0, pid) };
+        if h.is_null() { return Err("Cannot access BEYOND native Mesh memory".into()); }
+        let process = Process(h);
+        let root = native_zone_list(&process, pid)?;
+        let count = valid_zone_list(&process, root)
+            .ok_or("BEYOND active ZoneList changed during read")?;
+        if zone == 0 || zone > count {
+            return Err("Native Mesh Zone index outside active ZoneList".into());
+        }
+        let list = u64_at(&process, root + 0xc0)
+            .ok_or("Missing original BEYOND ZoneList pointer")? as usize;
+        let zone_obj = u64_at(&process, list + (zone - 1) as usize * 8)
+            .ok_or("Missing original Zone pointer")? as usize;
+        if u64_at(&process, zone_obj) != Some(ZONE_VMT) {
+            return Err("Original BEYOND Zone class changed".into());
+        }
+        let mesh = u64_at(&process, zone_obj + 0x10c)
+            .ok_or("Original Mesh object missing")? as usize;
+        if u64_at(&process, mesh) != Some(MESH_VMT) {
+            return Err("Original Free-form Mesh class changed".into());
+        }
+        // TlxFreeFormMeshGeo.FNodeCountX/Y and Delphi dynamic array FGeo.
+        let cols = u32_at(&process, mesh + 0xd7).ok_or("Mesh column count missing")?;
+        let rows = u32_at(&process, mesh + 0xdb).ok_or("Mesh row count missing")?;
+        if !(2..=65).contains(&cols) || !(2..=65).contains(&rows) {
+            return Err("Original Mesh dimensions invalid".into());
+        }
+        let n = cols as usize * rows as usize;
+        let data = u64_at(&process, mesh + 0x84e8)
+            .ok_or("Original Mesh points pointer missing")? as usize;
+        let length = u64_at(&process, data.saturating_sub(8))
+            .ok_or("Original Delphi Mesh point array length missing")? as usize;
+        if data < 0x10000 || length < n {
+            return Err("Original Delphi Mesh array is incomplete".into());
+        }
+        let raw = read(&process, data, n * 8);
+        if raw.len() != n * 8 { return Err("Could not read full native Mesh array".into()); }
+        let mut points = Vec::with_capacity(n);
+        for xy in raw.chunks_exact(8) {
+            let x = f32::from_le_bytes(xy[0..4].try_into().unwrap());
+            let y = f32::from_le_bytes(xy[4..8].try_into().unwrap());
+            if !x.is_finite() || !y.is_finite() {
+                return Err("Native Mesh point is non-finite".into());
+            }
+            points.push(NativeMeshPoint { x, y });
+        }
+        Ok(NativeZoneMeshGrid { cols, rows, points })
     }
 
     fn agent_command(exe: &PathBuf, args: &[&str]) -> Result<String, String> {
@@ -879,5 +1030,5 @@ mod windows {
 #[cfg(windows)]
 pub use windows::{
     delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
-    save_native_workspace, set_native_cue_point,
+    read_native_zone_mesh, save_native_workspace, set_native_cue_point,
 };

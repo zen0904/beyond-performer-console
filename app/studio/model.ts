@@ -125,6 +125,8 @@ export type Zone = {
     ax: number; ay: number; bx: number; by: number;
     cx: number; cy: number; dx: number; dy: number;
   };
+  // Entire original BEYOND Free-form Mesh, row-major, native XY f32 (±32767).
+  nativeMeshGrid?: { cols: number; rows: number; points: Vec2[] };
   nativeGeometry?: {
     ugcFirst: boolean;
     correctionType: string;

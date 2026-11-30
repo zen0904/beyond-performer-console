@@ -386,6 +386,22 @@ export class LiveBackend implements Backend {
       z.id === zoneId ? { ...z, nativeUgc, nativeMeshCorners } : z) });
   }
 
+  private async readNativeMeshNodes(zoneId: number) {
+    const packet = await this.request("queryNativeZoneMesh",
+      { zone: zoneId }, "nativeZoneMesh");
+    const cols = Number(packet.cols), rows = Number(packet.rows);
+    const nodes = packet.points as Array<{ x: number; y: number }> | undefined;
+    if (!Number.isInteger(cols) || !Number.isInteger(rows)
+      || !Array.isArray(nodes) || nodes.length !== cols * rows
+      || !nodes.every((p) => Number.isFinite(p.x) && Number.isFinite(p.y))) {
+      throw new Error("BEYOND native Mesh nodes are incomplete");
+    }
+    this.emit({ ...this.state, zones: this.state.zones.map((z) =>
+      z.id === zoneId ? { ...z, nativeMeshGrid: {
+        cols, rows, points: nodes.map((p) => ({ x: p.x, y: p.y })),
+      }} : z) });
+  }
+
   private async queryLaserEnabled() {
     await this.request("queryObject", { property: "Status.LaserEnabled" });
   }
@@ -401,6 +417,8 @@ export class LiveBackend implements Backend {
       this.zonePollTicks++;
       if (this.zonePollTicks % 5 === 0) {
         for (const zone of this.state.zones) {
+          if (zone.nativeMeshGrid) void this.readNativeMeshNodes(zone.id)
+            .catch((e: Error) => this.log("Zone " + zone.id + " native Mesh: " + e.message));
           for (const field of ["Name", "ProjectorIndex"] as const) {
             void this.request("queryObject", { property: "Zone." + (zone.id - 1) + "." + field }).catch(() => {});
           }
@@ -1030,6 +1048,10 @@ export class LiveBackend implements Backend {
         return;
       case "queryZoneUgc": {
         await this.readNativeCalibration(cmd.zone);
+        return;
+      }
+      case "queryZoneMeshNodes": {
+        await this.readNativeMeshNodes(cmd.zone);
         return;
       }
       case "setZoneUgc": {

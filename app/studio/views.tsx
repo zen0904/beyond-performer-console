@@ -822,6 +822,28 @@ export function ZonePage({ s, send, be }: P) {
           <div className="tool-title">BEYOND native Geometric Correction</div>
           <Btn onClick={() => send({ t: "queryZoneGeometry", zone: zid })}>Read native correction</Btn>
           <Btn onClick={() => send({ t: "queryZoneUgc", zone: zid })}>Read native UGC + Mesh</Btn>
+          <Btn onClick={() => send({ t: "queryZoneMeshNodes", zone: zid })}>
+            Read full original Mesh nodes
+          </Btn>
+          {z.nativeMeshGrid && <>
+            <div className="muted" style={{ marginTop: 8 }}>
+              Original Free-form Mesh: {z.nativeMeshGrid.cols} × {z.nativeMeshGrid.rows},
+              {" "}{z.nativeMeshGrid.points.length} actual native nodes
+            </div>
+            <div style={{ overflow: "auto", maxHeight: 300, marginTop: 6 }}>
+              <div style={{ display: "grid", gap: 4,
+                  gridTemplateColumns: "repeat(" + z.nativeMeshGrid.cols + ", minmax(90px, 1fr))",
+                  width: "max-content" }}>
+                {z.nativeMeshGrid.points.map((p, i) => (
+                  <div className="muted" key={i} style={{ padding: 4, border: "1px solid #555" }}>
+                    ({i % z.nativeMeshGrid!.cols},{Math.floor(i / z.nativeMeshGrid!.cols)})
+                    <div>{(p.x / 32767 * 100).toFixed(2)}%, {(p.y / 32767 * 100).toFixed(2)}%</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </>}
+
           {z.nativeMeshCorners && <div className="muted" style={{ marginTop: 8 }}>
             Native Mesh corners (interior nodes not returned):
             {(["a", "b", "c", "d"] as const).map((point) => (

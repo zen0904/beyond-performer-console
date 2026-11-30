@@ -146,6 +146,10 @@ enum ClientPacket {
         request_id: String,
         zone: u32,
     },
+    QueryNativeZoneMesh {
+        request_id: String,
+        zone: u32,
+    },
     SetNativeZoneUgc {
         request_id: String,
         zone: u32,
@@ -380,6 +384,14 @@ enum ServerPacket {
         zone: u32,
         ugc: serde_json::Value,
         mesh: serde_json::Value,
+    },
+    NativeZoneMesh {
+        protocol: &'static str,
+        request_id: String,
+        zone: u32,
+        cols: u32,
+        rows: u32,
+        points: Vec<cue_memory::NativeMeshPoint>,
     },
     NativeZoneDistribution {
         protocol: &'static str,
@@ -1960,6 +1972,16 @@ fn handle_packet(
                 Ok(native) => Some(ServerPacket::NativeZoneCalibration {
                     protocol: PROTOCOL,
                     request_id, zone, ugc: native.ugc, mesh: native.mesh,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
+        ClientPacket::QueryNativeZoneMesh { request_id, zone } => {
+            match cue_memory::read_native_zone_mesh(zone) {
+                Ok(mesh) => Some(ServerPacket::NativeZoneMesh {
+                    protocol: PROTOCOL,
+                    request_id, zone,
+                    cols: mesh.cols, rows: mesh.rows, points: mesh.points,
                 }),
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
