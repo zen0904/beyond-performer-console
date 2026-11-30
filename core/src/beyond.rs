@@ -379,10 +379,11 @@ impl BeyondBackend {
             }
         };
 
+        let scaled = zone_geometry_value(key, value)?;
         for name in names {
             self.send_osc(
                 format!("/beyond/zonesetup/{name}"),
-                vec![OscArg::Float(value)],
+                vec![OscArg::Float(scaled)],
             )?;
         }
         Ok(())
@@ -660,6 +661,32 @@ fn normalized_percent(v: f32) -> f32 {
     }
 }
 
+fn zone_geometry_value(key: &str, value: f32) -> Result<f32, SendError> {
+    let scaled = match key {
+        // Studio stores UGC percentages as normalized values. Pangolin's own UGC
+        // UI displays neutral Size as 100.000 and distortion/position axes in
+        // percent-style units.
+        "sizeX" | "xsize" | "sizeY" | "ysize" => value.clamp(0.0, 2.0) * 100.0,
+        "posX" | "xposition" | "posY" | "yposition" | "linX" | "xlinearity" | "linY"
+        | "ylinearity" | "symX" | "xsymmetry" | "symY" | "ysymmetry" | "symOffset"
+        | "symOffsetX" | "xsymmetryoffset" | "symOffsetY" | "ysymmetryoffset" | "keystoneX"
+        | "xkeystone" | "keystoneY" | "ykeystone" | "pincushion" | "pincushionX"
+        | "xpincussion" | "pincushionY" | "ypincussion" | "pinOffset" | "pinOffsetX"
+        | "xpincussionoffset" | "pinOffsetY" | "ypincussionoffset" | "bow" | "bowX" | "xbow"
+        | "bowY" | "ybow" | "bowOffset" | "bowOffsetX" | "xbowoffset" | "bowOffsetY"
+        | "ybowoffset" | "shear" | "shearX" | "xshear" | "shearY" | "yshear" => {
+            value.clamp(-1.0, 1.0) * 100.0
+        }
+        "rotation" | "zrotation" => value.clamp(-180.0, 180.0),
+        _ => {
+            return Err(SendError::Transport(format!(
+                "unsupported Studio zone geometry key: {key}"
+            )))
+        }
+    };
+    Ok(scaled)
+}
+
 fn live_attr(attr: &str, value: f32) -> Result<(&'static str, f32), SendError> {
     let mapped = match attr {
         "x" | "posX" | "posx" => ("posx", value.clamp(-1.0, 1.0) * 32767.0),
@@ -852,6 +879,15 @@ mod tests {
         let (n, _) = rx.recv_from(&mut buf).unwrap();
         let second = decode_message(&buf[..n]).unwrap();
         assert_eq!(second.address, "/beyond/zone/1/livecontrol/brightness");
+    }
+
+    #[test]
+    fn studio_zone_geometry_units_convert_to_beyond_ugc_units() {
+        assert_eq!(zone_geometry_value("sizeX", 1.0).unwrap(), 100.0);
+        assert_eq!(zone_geometry_value("sizeY", 0.5).unwrap(), 50.0);
+        assert_eq!(zone_geometry_value("posX", -0.25).unwrap(), -25.0);
+        assert_eq!(zone_geometry_value("keystoneY", 0.4).unwrap(), 40.0);
+        assert_eq!(zone_geometry_value("rotation", 90.0).unwrap(), 90.0);
     }
 
     #[test]
