@@ -1,7 +1,13 @@
+#[cfg(windows)]
+use beyond_studio_core::{framegen::build_frame, fx::apply_fx, sdk::BeyondSdk};
 use beyond_studio_core::{
+    framegen::{FrameSettings, ShapeObj},
+    fx::FxNode,
     Backend, BeyondBackend, BeyondConfig, Capability, Command, Feature, Feedback,
 };
 use serde::{Deserialize, Serialize};
+#[cfg(windows)]
+use std::{collections::HashSet, path::PathBuf};
 use std::{
     env, io,
     net::{TcpListener, TcpStream},
@@ -58,6 +64,28 @@ enum ClientPacket {
         request_id: String,
         property: String,
     },
+    SdkStatus {
+        #[serde(default)]
+        request_id: Option<String>,
+    },
+    StreamFrame {
+        request_id: String,
+        image_name: String,
+        primary_zone: u32,
+        zones: Vec<u32>,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default)]
+        time_seconds: f32,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
+    DeleteSdkImage {
+        request_id: String,
+        image_name: String,
+    },
     Capabilities {
         #[serde(default)]
         request_id: Option<String>,
@@ -84,6 +112,7 @@ enum ServerPacket {
         backend: String,
         beyond_host: String,
         talk: bool,
+        sdk: bool,
         capabilities: Vec<CapabilityItem>,
     },
     Ack {
@@ -99,6 +128,26 @@ enum ServerPacket {
         protocol: &'static str,
         items: Vec<Feedback>,
     },
+    FrameSent {
+        protocol: &'static str,
+        request_id: String,
+        image_name: String,
+        points: usize,
+        visible_points: usize,
+        blank_points: usize,
+    },
+    SdkStatus {
+        protocol: &'static str,
+        request_id: Option<String>,
+        loaded: bool,
+        beyond_started: Option<bool>,
+        beyond_ready: Option<bool>,
+        dll_version: Option<i32>,
+        beyond_version: Option<i32>,
+        projector_count: Option<i32>,
+        zone_count: Option<i32>,
+        error: Option<String>,
+    },
     Capabilities {
         protocol: &'static str,
         request_id: Option<String>,
@@ -113,7 +162,211 @@ struct CapabilityItem {
 }
 
 type SharedBackend = Arc<Mutex<BeyondBackend>>;
+type SharedSdk = Arc<Mutex<Option<SdkRuntime>>>;
 type Subscribers = Arc<Mutex<Vec<mpsc::Sender<String>>>>;
+
+struct SdkRuntime {
+    #[cfg(windows)]
+    sdk: BeyondSdk,
+    #[cfg(windows)]
+    zone_images: HashSet<String>,
+}
+
+impl SdkRuntime {
+    fn try_load() -> Result<Option<Self>, String> {
+        let mode = env::var("BEYOND_SDK").unwrap_or_else(|_| "auto".into());
+        if matches!(mode.as_str(), "0" | "off" | "false") {
+            return Ok(None);
+        }
+
+        #[cfg(windows)]
+        {
+            let path = env::var_os("BEYONDIO_PATH")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("BEYONDIO.dll"));
+            let sdk = BeyondSdk::load(&path).map_err(|e| format!("{} ({})", e, path.display()))?;
+            return Ok(Some(Self {
+                sdk,
+                zone_images: HashSet::new(),
+            }));
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = mode;
+            Ok(None)
+        }
+    }
+
+    fn stream_frame(
+        &mut self,
+        image_name: &str,
+        primary_zone: u32,
+        zones: &[u32],
+        shapes: &[ShapeObj],
+        fx: &[FxNode],
+        time_seconds: f32,
+        bpm: f32,
+        settings: &FrameSettings,
+    ) -> Result<FrameStats, String> {
+        #[cfg(windows)]
+        {
+            let primary = logical_zone_to_sdk(primary_zone)?;
+            let sdk_zones = if zones.is_empty() {
+                vec![u8::try_from(primary)
+                    .map_err(|_| format!("zone {primary_zone} exceeds SDK range"))?]
+            } else {
+                zones
+                    .iter()
+                    .copied()
+                    .map(logical_zone_to_sdk)
+                    .map(|v| {
+                        v.and_then(|z| {
+                            u8::try_from(z).map_err(|_| format!("zone {} exceeds SDK range", z + 1))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+
+            let built = build_frame(shapes, settings).map_err(|e| e.to_string())?;
+            let points =
+                apply_fx(&built.points, fx, time_seconds, bpm).map_err(|e| e.to_string())?;
+
+            if !self.zone_images.contains(image_name) {
+                self.sdk
+                    .create_zone_image(primary, image_name)
+                    .map_err(|e| e.to_string())?;
+                self.zone_images.insert(image_name.to_owned());
+            }
+
+            self.sdk
+                .send_frame(image_name, &points, &sdk_zones, built.scan_rate)
+                .map_err(|e| e.to_string())?;
+
+            let visible_points = points
+                .iter()
+                .filter(|p| {
+                    let color = p.color;
+                    color != 0
+                })
+                .count();
+
+            return Ok(FrameStats {
+                points: points.len(),
+                visible_points,
+                blank_points: points.len().saturating_sub(visible_points),
+            });
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = (
+                image_name,
+                primary_zone,
+                zones,
+                shapes,
+                fx,
+                time_seconds,
+                bpm,
+                settings,
+            );
+            Err(
+                "BEYOND SDK frame streaming is available only on the Windows bridge beside BEYOND"
+                    .into(),
+            )
+        }
+    }
+
+    fn delete_zone_image(&mut self, image_name: &str) -> Result<(), String> {
+        #[cfg(windows)]
+        {
+            self.sdk
+                .delete_zone_image(image_name)
+                .map_err(|e| e.to_string())?;
+            self.zone_images.remove(image_name);
+            return Ok(());
+        }
+
+        #[cfg(not(windows))]
+        {
+            let _ = image_name;
+            Err("BEYOND SDK image deletion is Windows-only".into())
+        }
+    }
+
+    fn status_packet(&self, request_id: Option<String>) -> ServerPacket {
+        #[cfg(windows)]
+        {
+            let mut errors = Vec::new();
+            let beyond_started = capture(&mut errors, || self.sdk.beyond_started());
+            let beyond_ready = capture(&mut errors, || self.sdk.beyond_ready());
+            let dll_version = capture(&mut errors, || self.sdk.dll_version());
+            let beyond_version = capture(&mut errors, || self.sdk.beyond_version());
+            let projector_count = capture(&mut errors, || self.sdk.projector_count());
+            let zone_count = capture(&mut errors, || self.sdk.zone_count());
+            return ServerPacket::SdkStatus {
+                protocol: PROTOCOL,
+                request_id,
+                loaded: true,
+                beyond_started,
+                beyond_ready,
+                dll_version,
+                beyond_version,
+                projector_count,
+                zone_count,
+                error: if errors.is_empty() {
+                    None
+                } else {
+                    Some(errors.join("; "))
+                },
+            };
+        }
+
+        #[cfg(not(windows))]
+        {
+            ServerPacket::SdkStatus {
+                protocol: PROTOCOL,
+                request_id,
+                loaded: false,
+                beyond_started: None,
+                beyond_ready: None,
+                dll_version: None,
+                beyond_version: None,
+                projector_count: None,
+                zone_count: None,
+                error: Some("BEYONDIO.dll is Windows-only".into()),
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn capture<T>(
+    errors: &mut Vec<String>,
+    f: impl FnOnce() -> Result<T, beyond_studio_core::sdk::SdkError>,
+) -> Option<T> {
+    match f() {
+        Ok(v) => Some(v),
+        Err(e) => {
+            errors.push(e.to_string());
+            None
+        }
+    }
+}
+
+#[cfg(windows)]
+fn logical_zone_to_sdk(logical_zone: u32) -> Result<u32, String> {
+    logical_zone
+        .checked_sub(1)
+        .ok_or_else(|| "zone ids are one-based and must be >= 1".into())
+}
+
+#[derive(Clone, Copy)]
+struct FrameStats {
+    points: usize,
+    visible_points: usize,
+    blank_points: usize,
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let beyond_host = env::var("BEYOND_HOST").unwrap_or_else(|_| "127.0.0.1".into());
@@ -144,28 +397,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
+    let sdk_runtime = match SdkRuntime::try_load() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("BEYOND SDK unavailable: {e}; frame streaming stays disabled");
+            None
+        }
+    };
+    let sdk_enabled = sdk_runtime.is_some();
+
     let backend = Arc::new(Mutex::new(backend));
+    let sdk = Arc::new(Mutex::new(sdk_runtime));
     let subscribers: Subscribers = Arc::new(Mutex::new(Vec::new()));
     spawn_feedback_pump(backend.clone(), subscribers.clone());
 
     let listener = TcpListener::bind(("0.0.0.0", bridge_port))?;
     println!(
-        "BEYOND Studio bridge ws://0.0.0.0:{bridge_port} -> {} (OSC {}, feedback {}, Talk {} {})",
+        "BEYOND Studio bridge ws://0.0.0.0:{bridge_port} -> {} (OSC {}, feedback {}, Talk {}, SDK {})",
         beyond_host,
         env_u16("BEYOND_OSC_PORT", 8000),
         env_u16("BEYOND_FEEDBACK_PORT", 9000),
-        env_u16("BEYOND_TALK_PORT", 16063),
-        if talk_enabled { "connected" } else { "offline" }
+        if talk_enabled { "connected" } else { "offline" },
+        if sdk_enabled { "loaded" } else { "offline" }
     );
 
     for incoming in listener.incoming() {
         match incoming {
             Ok(stream) => {
                 let backend = backend.clone();
+                let sdk = sdk.clone();
                 let subscribers = subscribers.clone();
                 let host = beyond_host.clone();
                 thread::spawn(move || {
-                    if let Err(e) = serve_client(stream, backend, subscribers, host) {
+                    if let Err(e) = serve_client(stream, backend, sdk, subscribers, host) {
                         eprintln!("bridge client ended: {e}");
                     }
                 });
@@ -179,6 +443,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn serve_client(
     stream: TcpStream,
     backend: SharedBackend,
+    sdk: SharedSdk,
     subscribers: Subscribers,
     beyond_host: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -189,7 +454,7 @@ fn serve_client(
 
     let (tx, rx) = mpsc::channel::<String>();
     subscribers.lock().unwrap().push(tx);
-    send_packet(&mut ws, &hello_packet(&backend, beyond_host.clone()))?;
+    send_packet(&mut ws, &hello_packet(&backend, &sdk, beyond_host.clone()))?;
 
     loop {
         while let Ok(out) = rx.try_recv() {
@@ -198,7 +463,7 @@ fn serve_client(
 
         match ws.read() {
             Ok(Message::Text(text)) => {
-                if let Some(packet) = handle_packet(&text, &backend, &beyond_host) {
+                if let Some(packet) = handle_packet(&text, &backend, &sdk, &beyond_host) {
                     send_packet(&mut ws, &packet)?;
                 }
             }
@@ -220,7 +485,12 @@ fn serve_client(
     Ok(())
 }
 
-fn handle_packet(raw: &str, backend: &SharedBackend, beyond_host: &str) -> Option<ServerPacket> {
+fn handle_packet(
+    raw: &str,
+    backend: &SharedBackend,
+    sdk: &SharedSdk,
+    beyond_host: &str,
+) -> Option<ServerPacket> {
     let value: serde_json::Value = match serde_json::from_str(raw) {
         Ok(v) => v,
         Err(e) => return Some(error_packet(None, format!("invalid JSON: {e}"))),
@@ -229,7 +499,8 @@ fn handle_packet(raw: &str, backend: &SharedBackend, beyond_host: &str) -> Optio
     if let Some(protocol) = value.get("protocol").and_then(|v| v.as_str()) {
         if protocol != PROTOCOL {
             let request_id = value
-                .get("request_id")
+                .get("requestId")
+                .or_else(|| value.get("request_id"))
                 .and_then(|v| v.as_str())
                 .map(ToOwned::to_owned);
             return Some(error_packet(
@@ -249,7 +520,7 @@ fn handle_packet(raw: &str, backend: &SharedBackend, beyond_host: &str) -> Optio
             if let Some(client) = client {
                 eprintln!("client hello: {client}");
             }
-            Some(hello_packet(backend, beyond_host.to_owned()))
+            Some(hello_packet(backend, sdk, beyond_host.to_owned()))
         }
         ClientPacket::Command {
             request_id,
@@ -346,10 +617,85 @@ fn handle_packet(raw: &str, backend: &SharedBackend, beyond_host: &str) -> Optio
                 Err(e) => Some(error_packet(Some(request_id), format!("{e:?}"))),
             }
         }
+        ClientPacket::SdkStatus { request_id } => match sdk.lock().unwrap().as_ref() {
+            Some(runtime) => Some(runtime.status_packet(request_id)),
+            None => Some(ServerPacket::SdkStatus {
+                protocol: PROTOCOL,
+                request_id,
+                loaded: false,
+                beyond_started: None,
+                beyond_ready: None,
+                dll_version: None,
+                beyond_version: None,
+                projector_count: None,
+                zone_count: None,
+                error: Some("BEYOND SDK is not loaded on this bridge".into()),
+            }),
+        },
+        ClientPacket::StreamFrame {
+            request_id,
+            image_name,
+            primary_zone,
+            zones,
+            shapes,
+            fx,
+            time_seconds,
+            bpm,
+            frame,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => {
+                    match runtime.stream_frame(
+                        &image_name,
+                        primary_zone,
+                        &zones,
+                        &shapes,
+                        &fx,
+                        time_seconds,
+                        bpm,
+                        &frame,
+                    ) {
+                        Ok(stats) => Some(ServerPacket::FrameSent {
+                            protocol: PROTOCOL,
+                            request_id,
+                            image_name,
+                            points: stats.points,
+                            visible_points: stats.visible_points,
+                            blank_points: stats.blank_points,
+                        }),
+                        Err(e) => Some(error_packet(Some(request_id), e)),
+                    }
+                }
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
+        ClientPacket::DeleteSdkImage {
+            request_id,
+            image_name,
+        } => {
+            let mut guard = sdk.lock().unwrap();
+            match guard.as_mut() {
+                Some(runtime) => match runtime.delete_zone_image(&image_name) {
+                    Ok(()) => Some(ServerPacket::Ack {
+                        protocol: PROTOCOL,
+                        request_id: Some(request_id),
+                    }),
+                    Err(e) => Some(error_packet(Some(request_id), e)),
+                },
+                None => Some(error_packet(
+                    Some(request_id),
+                    "BEYOND SDK is not loaded on this bridge".into(),
+                )),
+            }
+        }
         ClientPacket::Capabilities { request_id } => Some(ServerPacket::Capabilities {
             protocol: PROTOCOL,
             request_id,
-            capabilities: capabilities(&backend.lock().unwrap()),
+            capabilities: capabilities(&backend.lock().unwrap(), sdk.lock().unwrap().is_some()),
         }),
     }
 }
@@ -376,18 +722,20 @@ fn spawn_feedback_pump(backend: SharedBackend, subscribers: Subscribers) {
     });
 }
 
-fn hello_packet(backend: &SharedBackend, beyond_host: String) -> ServerPacket {
+fn hello_packet(backend: &SharedBackend, sdk: &SharedSdk, beyond_host: String) -> ServerPacket {
     let backend = backend.lock().unwrap();
+    let sdk_enabled = sdk.lock().unwrap().is_some();
     ServerPacket::Hello {
         protocol: PROTOCOL,
         backend: backend.name().to_owned(),
         beyond_host,
         talk: backend.talk_enabled(),
-        capabilities: capabilities(&backend),
+        sdk: sdk_enabled,
+        capabilities: capabilities(&backend, sdk_enabled),
     }
 }
 
-fn capabilities(backend: &BeyondBackend) -> Vec<CapabilityItem> {
+fn capabilities(backend: &BeyondBackend, sdk_enabled: bool) -> Vec<CapabilityItem> {
     const FEATURES: &[Feature] = &[
         Feature::Selection,
         Feature::Position,
@@ -410,12 +758,21 @@ fn capabilities(backend: &BeyondBackend) -> Vec<CapabilityItem> {
         Feature::Timecode,
         Feature::Workspace,
     ];
+
     FEATURES
         .iter()
         .copied()
-        .map(|feature| CapabilityItem {
-            feature,
-            capability: backend.capability(feature),
+        .map(|feature| {
+            let capability =
+                if matches!(feature, Feature::ShapeEditor | Feature::FxEditor) && sdk_enabled {
+                    Capability::Supported
+                } else {
+                    backend.capability(feature)
+                };
+            CapabilityItem {
+                feature,
+                capability,
+            }
         })
         .collect()
 }
@@ -449,6 +806,10 @@ fn query_address(request_id: &str) -> String {
         .take(96)
         .collect();
     format!("/beyond-studio/query/{safe}")
+}
+
+fn default_bpm() -> f32 {
+    120.0
 }
 
 fn env_u16(name: &str, default: u16) -> u16 {
