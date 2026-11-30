@@ -38,8 +38,9 @@ impl Command {
     pub fn feature(&self) -> Feature {
         match self {
             Command::SelectLasers(_) => Feature::Selection,
-            Command::SetPosition { .. } => Feature::Position,
-            Command::SetAttr { .. } => Feature::Position,
+            // Program-page position/size/rotation drive the zone's Live Control,
+            // not zone geometry (calibration) and not the projector.
+            Command::SetPosition { .. } | Command::SetAttr { .. } => Feature::LiveZone,
             Command::PlayCue { .. } | Command::StopCue { .. } | Command::StopAll => Feature::Cues,
             Command::SetZoneGeometry { .. } => Feature::ZoneGeometry,
             Command::SetLiveControl { .. } | Command::SetPause(_) => Feature::LiveMaster,
@@ -86,10 +87,10 @@ impl Backend for MockBackend {
         match cmd {
             Command::SelectLasers(ids) => { self.selection = ids.clone(); }
             Command::SetPosition { ids, x, y } => for id in ids {
-                set(format!("laser/{id}/x"), x.clamp(-1.0, 1.0), &mut out);
-                set(format!("laser/{id}/y"), y.clamp(-1.0, 1.0), &mut out);
+                set(format!("zone-live/{id}/x"), x.clamp(-1.0, 1.0), &mut out);
+                set(format!("zone-live/{id}/y"), y.clamp(-1.0, 1.0), &mut out);
             },
-            Command::SetAttr { ids, attr, value } => for id in ids { set(format!("laser/{id}/{attr}"), *value, &mut out); },
+            Command::SetAttr { ids, attr, value } => for id in ids { set(format!("zone-live/{id}/{attr}"), *value, &mut out); },
             Command::PlayCue { page, slot, action } => {
                 let on = !matches!(action, CueAction::FlashOff);
                 set(format!("cue/{page}/{slot}"), if on { 1.0 } else { 0.0 }, &mut out);
@@ -134,7 +135,7 @@ mod tests {
     fn mock_clamps_and_reports_authoritative_value() {
         let mut b = MockBackend::default();
         let fb = b.send(&Command::SetPosition { ids: vec![1], x: 3.0, y: -0.5 }).unwrap();
-        assert_eq!(fb[0], Feedback { key: "laser/1/x".into(), value: 1.0 });
+        assert_eq!(fb[0], Feedback { key: "zone-live/1/x".into(), value: 1.0 });
     }
 
     #[test]

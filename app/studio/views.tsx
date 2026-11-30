@@ -90,7 +90,7 @@ export function AttributeBar({ s, send, be }: P) {
       <div className="attr-head">
         <Tabs items={ATTR_PAGES} value={page} onChange={(p) => { setPage(p); setBank(0); }} />
         {banks > 1 && <div className="seg">{Array.from({ length: banks }, (_, i) => <Btn key={i} on={bank === i} onClick={() => setBank(i)}>Bank {i + 1}</Btn>)}</div>}
-        <span className="attr-sel">{sel.length ? `${sel.length} laser${sel.length > 1 ? "s" : ""}${sel.length > 1 ? " · relative" : ""}` : "No selection"}</span>
+        <span className="attr-sel">{sel.length ? `${sel.length} laser${sel.length > 1 ? "s" : ""}${sel.length > 1 ? " · relative" : ""} → Zone live control` : "No selection"}</span>
       </div>
       <div className="encoders">
         {shown.map(([label, attr, v, min, max, fmt, f]) => (

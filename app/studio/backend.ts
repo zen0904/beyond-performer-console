@@ -2,7 +2,7 @@
 // BEYOND actions (OSC, PangoScript, SDK, ...) and answers with authoritative state.
 import {
   cueKey, defaultGeometry, gridMesh, initialState,
-  type Capability, type FxNode, type Laser, type Master, type PoolKind, type Projector,
+  type Capability, type FxNode, type Zone, type Laser, type Master, type PoolKind, type Projector,
   type ShapeObj, type StudioState, type Timeline, type Timecode, type Vec2, type ZoneGeometry,
 } from "./model";
 
@@ -26,7 +26,7 @@ export type Command =
   | { t: "setEffect"; fx: FxNode[] }
   | { t: "setZoneGeometry"; zone: number; key: keyof ZoneGeometry | "reset"; value: number }
   | { t: "setZoneMesh"; zone: number; points: Vec2[]; cols?: number; rows?: number }
-  | { t: "setZone"; zone: number; patch: { enabled?: boolean; live?: Partial<{ brightness: number; size: number; speed: number }> } }
+  | { t: "setZone"; zone: number; patch: { enabled?: boolean; live?: Partial<Zone["live"]> } }
   | { t: "setProjector"; id: number; patch: Partial<Projector> }
   | { t: "setSafety"; patch: Partial<StudioState["safety"]> }
   | { t: "setLiveControl"; key: keyof Master; value: number }
@@ -89,8 +89,23 @@ function setLaserAttr(l: Laser, attr: string, v: number): Laser {
   }
 }
 
-// Pure reducer: the "engine" for the mock and the reference semantics for real backends.
+// Program-page position/size/rotation are Zone Live Control: copy each laser's values
+// into the live block of the zone it plays through.
+const ZONE_LIVE_CMDS = new Set(["setPosition", "setAttr", "applyPreset"]);
+function syncZoneLive(s: StudioState): StudioState {
+  return { ...s, zones: s.zones.map((z) => {
+    const l = s.lasers.find((x) => x.zoneId === z.id);
+    return l ? { ...z, live: { ...z.live, posX: l.pos.x, posY: l.pos.y, sizeX: l.size.x, sizeY: l.size.y, rotation: l.rotation } } : z;
+  }) };
+}
+
 export function reduce(s: StudioState, c: Command): StudioState {
+  const next = reduceRaw(s, c);
+  return ZONE_LIVE_CMDS.has(c.t) && next !== s ? syncZoneLive(next) : next;
+}
+
+// Pure reducer: the "engine" for the mock and the reference semantics for real backends.
+function reduceRaw(s: StudioState, c: Command): StudioState {
   const mapL = (ids: number[], f: (l: Laser) => Laser) =>
     s.lasers.map((l) => (ids.includes(l.id) ? f(l) : l));
   switch (c.t) {

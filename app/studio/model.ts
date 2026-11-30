@@ -89,7 +89,9 @@ export type Zone = {
   routing: string;
   geometry: ZoneGeometry;
   mesh: { cols: number; rows: number; points: Vec2[] };
-  live: { brightness: number; size: number; speed: number };
+  // Live Control of the zone: the Program page's position/size/rotation write here,
+  // never into geometry (calibration) or the projector.
+  live: { brightness: number; size: number; speed: number; posX: number; posY: number; sizeX: number; sizeY: number; rotation: number };
 };
 
 export type Projector = {
@@ -250,7 +252,7 @@ export function initialState(): StudioState {
     id: l.id, name: `Zone ${l.id} – ${l.name}`, projectorId: l.id, enabled: true,
     routing: `FB4 #${l.id}`, geometry: defaultGeometry(),
     mesh: { cols: 2, rows: 2, points: gridMesh(2, 2) },
-    live: { brightness: 1, size: 1, speed: 1 },
+    live: { brightness: 1, size: 1, speed: 1, posX: 0, posY: 0, sizeX: 0.6, sizeY: 0.6, rotation: 0 },
   }));
   const projectors: Projector[] = lasers.map((l) => ({
     id: l.id, name: `FB4 ${l.id}`, serial: `FB4-${(1200 + l.id * 17).toString(16).toUpperCase()}`,
