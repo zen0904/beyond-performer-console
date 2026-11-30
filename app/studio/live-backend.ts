@@ -78,6 +78,8 @@ export class LiveBackend implements Backend {
   private masterQueries = new Set<string>();
   private cuePages = new Set<number>();
   private showsDirectory = "";
+  private statusTimer: ReturnType<typeof setInterval> | null = null;
+  private statusPolling = false;
   private queue: Promise<void> = Promise.resolve();
   private renderQueue: Promise<void> = Promise.resolve();
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
@@ -112,6 +114,9 @@ export class LiveBackend implements Backend {
     };
     socket.onclose = () => {
       this.ready = false;
+      if (this.statusTimer) clearInterval(this.statusTimer);
+      this.statusTimer = null;
+      this.statusPolling = false;
       this.emit({ ...this.state, connected: false });
       for (const req of this.pending.values()) req.reject(new Error("Windows bridge disconnected"));
       this.pending.clear();
@@ -173,12 +178,52 @@ export class LiveBackend implements Backend {
     }
     this.programmerState(programmer);
     this.ready = true;
+    if (!this.statusTimer) {
+      this.statusTimer = setInterval(() => {
+        void this.pollSdkStatus();
+      }, 1000);
+    }
     for (let id = 1; id <= countP; id++) {
       void this.request("queryProjector", { id }).catch((e: Error) => this.log("Projector " + id + " " + e.message));
     }
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
     this.loadCuePage(1);
     void this.refreshShows().catch((e: Error) => this.log("Studio shows: " + e.message));
+  }
+
+  private async pollSdkStatus() {
+    if (!this.ready || this.statusPolling || this.socket?.readyState !== WebSocket.OPEN) return;
+    this.statusPolling = true;
+    try {
+      const sdk = await this.request("sdkStatus", {}, "sdkStatus");
+      const state = this.state;
+      const nextTimeline = {
+        ...state.timeline,
+        playing: typeof sdk.timelinePlaying === "boolean" ? sdk.timelinePlaying : state.timeline.playing,
+        playhead: typeof sdk.timelinePositionMs === "number" ? sdk.timelinePositionMs / 1000 : state.timeline.playhead,
+        length: typeof sdk.timelineDurationMs === "number" ? sdk.timelineDurationMs / 1000 : state.timeline.length,
+      };
+      const ms = Number(sdk.timecodeMs);
+      const nextTimecode = Number.isFinite(ms) && ms >= 0
+        ? { ...state.timecode, frames: Math.round(ms * state.timecode.fps / 1000),
+            sync: state.timecode.source === "internal" ? state.timecode.sync : "locked" as const }
+        : state.timecode;
+      const online = sdk.beyondReady === true;
+      if (online !== state.connected
+          || nextTimeline.playing !== state.timeline.playing
+          || nextTimeline.playhead !== state.timeline.playhead
+          || nextTimeline.length !== state.timeline.length
+          || nextTimecode.frames !== state.timecode.frames
+          || nextTimecode.sync !== state.timecode.sync) {
+        this.emit({ ...state, connected: online, timeline: nextTimeline, timecode: nextTimecode });
+      }
+    } catch (error) {
+      if (this.socket?.readyState === WebSocket.OPEN) {
+        this.log("BEYOND status: " + (error as Error).message);
+      }
+    } finally {
+      this.statusPolling = false;
+    }
   }
 
   private async refreshShows() {

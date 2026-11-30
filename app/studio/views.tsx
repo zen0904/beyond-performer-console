@@ -1020,8 +1020,8 @@ export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; 
     <div className="statusbar">
       <span className="brand">BEYOND<b>STUDIO</b></span>
       <span className={`st ${s.connected ? "ok" : "bad"}`}>Engine {s.connected ? "online" : "offline"}</span>
-      <span className={`st ${online === s.projectors.length ? "ok" : "warn"}`}>FB4 {online}/{s.projectors.length}</span>
-      <span className="st">NET OK</span>
+      <span className={`st ${online === s.projectors.length ? "ok" : "warn"}`}>Projectors {online}/{s.projectors.length}</span>
+      <span className="st">{s.connected ? "NET OK" : "NET OFF"}</span>
       <span className={`st tc ${tc.running ? "ok" : ""}`}>TC {String(Math.floor(fr / f / 60) % 60).padStart(2, "0")}:{String(Math.floor(fr / f) % 60).padStart(2, "0")}:{String(fr % f).padStart(2, "0")} {tc.source}</span>
       <span className="st ws">{s.workspace.name}{s.workspace.dirty ? " ●" : ""} · P{s.workspace.page}</span>
       <span className="st">SEL {s.selection.length ? s.selection.join(",") : "—"}</span>
