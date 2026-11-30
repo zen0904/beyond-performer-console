@@ -1,7 +1,7 @@
 // Backend abstraction. The UI only speaks Commands; a Backend turns them into
 // BEYOND actions (OSC, PangoScript, SDK, ...) and answers with authoritative state.
 import {
-  cueKey, defaultGeometry, LIVE_DEFAULT, gridMesh, initialState,
+  cueKey, defaultGeometry, LIVE_DEFAULT, attrFamily, type Cue, gridMesh, initialState,
   type Capability, type FxNode, type Zone, type Laser, type Master, type PoolKind, type Projector,
   type ShapeObj, type StudioState, type Timeline, type Timecode, type Vec2, type ZoneGeometry,
 } from "./model";
@@ -18,7 +18,7 @@ export type Command =
   | { t: "playCue"; page: number; slot: number; how: "toggle" | "flashOn" | "flashOff" | "restart" }
   | { t: "stopCue"; page: number; slot: number }
   | { t: "stopAll" }
-  | { t: "cueOp"; op: "store" | "rename" | "delete" | "move" | "copy"; page: number; slot: number; to?: number; name?: string }
+  | { t: "cueOp"; op: "store" | "update" | "rename" | "delete" | "move" | "copy"; page: number; slot: number; to?: number; name?: string }
   | { t: "focusCue"; page: number; slot: number }
   | { t: "setCueMode"; mode: "single" | "multi" }
   | { t: "setShapes"; shapes: ShapeObj[] }
@@ -28,6 +28,12 @@ export type Command =
   | { t: "setZoneMesh"; zone: number; points: Vec2[]; cols?: number; rows?: number }
   | { t: "setZone"; zone: number; patch: { enabled?: boolean; live?: Partial<Zone["live"]> } }
   | { t: "resetLive"; ids: number[] }
+  | { t: "clear" } // MA chain: selection → programmer values → nothing
+  | { t: "clearAll" }
+  | { t: "undo" }
+  | { t: "redo" }
+  | { t: "setCue"; page: number; slot: number; patch: Partial<Cue> }
+  | { t: "setZoneBam"; zone: number; cells: number[] }
   | { t: "setZoneRouting"; zone: number; projectorIds: number[] }
   | { t: "setLaserZones"; laser: number; zoneIds: number[] }
   | { t: "setProjector"; id: number; patch: Partial<Projector> }
@@ -119,9 +125,19 @@ function syncZoneLive(s: StudioState, movedIds: number[] = []): StudioState {
   }) };
 }
 
+const touch = (s: StudioState, ids: number[], fams: string[]): StudioState => {
+  const t = { ...s.touched };
+  for (const id of ids) t[id] = [...new Set([...(t[id] ?? []), ...fams])];
+  return { ...s, touched: t };
+};
+const PRESET_FAMS: Record<string, string[]> = { position: ["pos"], color: ["color"], shape: ["size", "rotation", "zoom"], fx: ["fx"], zone: [], output: [] };
+
 export function reduce(s: StudioState, c: Command): StudioState {
-  const next = reduceRaw(s, c);
+  let next = reduceRaw(s, c);
   if (next === s) return s;
+  if (c.t === "setPosition") next = touch(next, c.ids, ["pos"]);
+  if (c.t === "setAttr") next = touch(next, c.ids, [attrFamily(c.attr)]);
+  if (c.t === "applyPreset") next = touch(next, c.ids, PRESET_FAMS[c.kind]);
   if (ZONE_LIVE_CMDS.has(c.t) || c.t === "setSafety") {
     const moved = "ids" in c ? c.ids : c.t === "setLaserZones" ? [c.laser] : [];
     return syncZoneLive(shareZones(next, moved), moved);
@@ -183,7 +199,12 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
         const running = c.how === "toggle" ? !q.running : c.how === "flashOff" ? false : true;
         return { ...q, running };
       });
-      return { ...s, cues, focusedCue: key };
+      const started = cues.find((q) => cueKey(q) === key && q.running);
+      const lasers = started ? s.lasers.map((l) => {
+        const v = started.content[l.id];
+        return v ? { ...l, ...v, fx: { ...l.fx, ...(v.fx ?? {}) } } : l;
+      }) : s.lasers;
+      return { ...s, cues, lasers, focusedCue: key };
     }
     case "stopCue": return { ...s, cues: s.cues.map((q) => (q.page === c.page && q.slot === c.slot ? { ...q, running: false } : q)) };
     case "stopAll": return { ...s, cues: s.cues.map((q) => ({ ...q, running: false })), quickfx: s.quickfx.map((q) => ({ ...q, playing: false })) };
@@ -195,9 +216,27 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
       if (i < 0) return s;
       const cues = s.cues.slice();
       const src = cues[i];
-      if (c.op === "store") cues[i] = { ...src, name: src.name || c.name || `Cue ${c.slot}`, color: src.color || "#3b7bff", shape: s.shapes[0]?.kind ?? "circle" };
+      if (c.op === "store" || c.op === "update") {
+        // Store what the programmer touched (MA style): only touched attributes, per laser.
+        const content: Record<number, Partial<Laser>> = c.op === "update" ? { ...src.content } : {};
+        for (const [id, fams] of Object.entries(s.touched)) {
+          const l = s.lasers.find((x) => x.id === Number(id));
+          if (!l) continue;
+          const v: Partial<Laser> = { ...(content[l.id] ?? {}) };
+          for (const f of fams) {
+            if (f === "pos") v.pos = { ...l.pos };
+            else if (f === "size") v.size = { ...l.size };
+            else if (f === "color") v.color = { ...l.color };
+            else if (f === "rotation") v.rotation = l.rotation;
+            else if (f === "zoom") v.zoom = l.zoom;
+            else v.fx = { ...(v.fx ?? {}), ...(f === "fx" ? l.fx : { [f]: l.fx[f] }) };
+          }
+          content[l.id] = v;
+        }
+        cues[i] = { ...src, content, name: src.name || c.name || `Cue ${c.slot}`, color: src.color || "#3b7bff", shape: s.shapes[0]?.kind ?? "circle" };
+      }
       if (c.op === "rename") cues[i] = { ...src, name: c.name ?? src.name };
-      if (c.op === "delete") cues[i] = { ...src, name: "", color: "", running: false };
+      if (c.op === "delete") cues[i] = { ...src, name: "", color: "", running: false, content: {} };
       if ((c.op === "move" || c.op === "copy") && c.to) {
         const j = at(c.page, c.to);
         if (j >= 0 && !cues[j].name) {
@@ -207,6 +246,14 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
       }
       return { ...s, cues };
     }
+    case "setCue": return { ...s, cues: s.cues.map((q) => (q.page === c.page && q.slot === c.slot ? { ...q, ...c.patch } : q)) };
+    case "clear":
+      if (s.selection.length) return { ...s, selection: [] };
+      if (Object.keys(s.touched).length) return { ...s, touched: {} };
+      return s;
+    case "clearAll": return { ...s, selection: [], touched: {} };
+    case "undo": case "redo": return s; // handled by the engine (history)
+    case "setZoneBam": return { ...s, zones: s.zones.map((z) => (z.id === c.zone ? { ...z, bam: { ...z.bam, cells: c.cells.map((v) => clamp(v, 0, 1)) } } : z)) };
     case "setShapes": return { ...s, shapes: c.shapes };
     case "setFrame": return { ...s, frame: { ...s.frame, [c.key]: c.value } };
     case "setEffect": return { ...s, fx: c.fx };
@@ -248,6 +295,9 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
 
 const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "openWorkspace"]);
 
+const UNDOABLE = (c: Command) => !DIRTY_FREE.has(c.t) && !["setTimeline", "setTimecode", "clear", "clearAll"].includes(c.t)
+  || c.t === "selectLasers";
+
 // Mock engine: applies commands after a small "network" delay and pushes the
 // authoritative state back, so UI feedback paths are exercised exactly like a real backend.
 export class MockBackend implements Backend {
@@ -265,8 +315,20 @@ export class MockBackend implements Backend {
   }
   snapshot() { return this.state; }
   subscribe(fn: (s: StudioState) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
+  private past: StudioState[] = [];
+  private future: StudioState[] = [];
   send(cmd: Command) {
     setTimeout(() => {
+      if (cmd.t === "undo" || cmd.t === "redo") {
+        const from = cmd.t === "undo" ? this.past : this.future;
+        const to = cmd.t === "undo" ? this.future : this.past;
+        const prev = from.pop();
+        if (!prev) return;
+        to.push(this.state);
+        this.emit({ ...prev, log: [`${new Date().toLocaleTimeString()} ${cmd.t}`, ...this.state.log].slice(0, 40) });
+        return;
+      }
+      if (UNDOABLE(cmd)) { this.past.push(this.state); if (this.past.length > 200) this.past.shift(); this.future = []; }
       let next = reduce(this.state, cmd);
       if (!DIRTY_FREE.has(cmd.t)) next = { ...next, workspace: { ...next.workspace, dirty: true } };
       next = { ...next, log: [`${new Date().toLocaleTimeString()} ${cmd.t}`, ...next.log].slice(0, 40) };

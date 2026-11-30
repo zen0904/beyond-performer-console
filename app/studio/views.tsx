@@ -2,8 +2,8 @@
 import React, { useRef, useState, type PointerEvent } from "react";
 import type { Backend, Command, Feature } from "./backend";
 import {
-  cueKey, gridMesh, hasLiveOffset,
-  type Cue, type FxCategory, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
+  cueKey, gridMesh, hasLiveOffset, attrFamily,
+  type Cue, type FxCategory, type Laser, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
   type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
 import { Btn, CapBadge, Encoder, Fader, Tabs, XYPad } from "./controls";
@@ -23,7 +23,7 @@ export function SelectionBar({ s, send, vertical }: P & { vertical?: boolean }) 
     <div className={`selbar ${vertical ? "vertical" : ""}`}>
       <div className="sel-lasers">
         {s.lasers.map((l) => (
-          <button key={l.id} className={`laser-btn ${sel.includes(l.id) ? "on" : ""} ${hasLiveOffset(l) ? "moved" : ""}`} title={hasLiveOffset(l) ? "Live offset active" : undefined}
+          <button key={l.id} className={`laser-btn ${sel.includes(l.id) ? "on" : ""} ${hasLiveOffset(l) ? "moved" : ""} ${s.touched[l.id]?.length ? "prog" : ""}`} title={hasLiveOffset(l) ? "Live offset active" : undefined}
             onClick={() => send({ t: "selectLasers", ids: sel.includes(l.id) ? sel.filter((x) => x !== l.id) : [...sel, l.id] })}>
             <b>{l.id}</b><small>{l.name}</small>
             <i style={{ background: `rgb(${l.color.r * 255},${l.color.g * 255},${l.color.b * 255})` }} />
@@ -99,6 +99,7 @@ export function AttributeBar({ s, send, be }: P) {
       <div className="encoders">
         {shown.map(([label, attr, v, min, max, fmt, f]) => (
           <Encoder key={attr + label} label={label} value={v} min={min} max={max} fmt={fmt} cap={f ? cap(be, f) : undefined}
+            modified={s.selection.some((id) => (s.touched[id] ?? []).some((t) => t === attrFamily(attr) || (t === "fx" && first && attr in first.fx)))}
             reset={min < 0 ? 0 : undefined} onChange={(nv) => set(attr, nv)} />
         ))}
       </div>
@@ -176,12 +177,13 @@ function Thumb({ kind, color }: { kind: ShapeKind; color: string }) {
   return <svg viewBox="-1.2 -1.2 2.4 2.4" className="thumb"><ShapePath o={{ id: 0, kind, x: 0, y: 0, sx: 0.8, sy: 0.8, rot: 0, color }} /></svg>;
 }
 
-type CueMode = "go" | "store" | "rename" | "delete" | "move" | "copy" | "edit";
+type CueMode = "go" | "store" | "update" | "rename" | "delete" | "move" | "copy" | "edit";
 export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; rows?: number }) {
   const [mode, setMode] = useState<CueMode>("go");
   const [pick, setPick] = useState<number | null>(null);
   const [rename, setRename] = useState<number | null>(null);
   const [trig, setTrig] = useState<"toggle" | "flash" | "restart">("toggle");
+  const [editing, setEditing] = useState<number | null>(null);
   const page = s.workspace.page;
   const cues = s.cues.filter((c) => c.page === page).slice(0, cols * rows);
   const down = (c: Cue) => {
@@ -191,9 +193,10 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
       return;
     }
     if (mode === "store") send({ t: "cueOp", op: "store", page, slot: c.slot });
+    if (mode === "update" && c.name) send({ t: "cueOp", op: "update", page, slot: c.slot });
     if (mode === "delete") send({ t: "cueOp", op: "delete", page, slot: c.slot });
     if (mode === "rename" && c.name) setRename(c.slot);
-    if (mode === "edit") send({ t: "focusCue", page, slot: c.slot });
+    if (mode === "edit" && c.name) { send({ t: "focusCue", page, slot: c.slot }); setEditing(c.slot); }
     if (mode === "move" || mode === "copy") {
       if (pick === null) { if (c.name) setPick(c.slot); return; }
       send({ t: "cueOp", op: mode, page, slot: pick, to: c.slot }); setPick(null);
@@ -218,7 +221,7 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
           <Btn on={s.cueMode === "multi"} onClick={() => send({ t: "setCueMode", mode: "multi" })}>Multi Cue</Btn>
         </div>
         <div className="seg">
-          {(["store", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
+          {(["store", "update", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
             <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{cap1(m)}</Btn>
           ))}
         </div>
@@ -240,8 +243,53 @@ export function CueGrid({ s, send, cols = 10, rows = 4 }: P & { cols?: number; r
           );
         })}
       </div>
+      {editing !== null && (() => { const ec = s.cues.find((q) => q.page === page && q.slot === editing); return ec ? <CueEditor s={s} send={send} cue={ec} onClose={() => setEditing(null)} /> : null; })()}
       {rename !== null && <NameDialog title="Rename cue" initial={cues.find((c) => c.slot === rename)?.name ?? ""}
         onDone={(n) => { if (n) send({ t: "cueOp", op: "rename", page, slot: rename, name: n }); setRename(null); }} />}
+    </div>
+  );
+}
+
+const CUE_SWATCH = ["#ff3b3b", "#ffb020", "#f4e04d", "#3ddc6a", "#2fd2e0", "#3b7bff", "#a35bff", "#ff4fd8", "#ffffff"];
+function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Command) => void; cue: Cue; onClose: () => void }) {
+  const set = (patch: Partial<Cue>) => send({ t: "setCue", page: cue.page, slot: cue.slot, patch });
+  const rows = Object.entries(cue.content);
+  const fmtV = (v: Partial<Laser>) => [
+    v.pos && `Pos ${v.pos.x.toFixed(2)}, ${v.pos.y.toFixed(2)}`,
+    v.size && `Size ${Math.round(v.size.x * 100)}×${Math.round(v.size.y * 100)}%`,
+    v.rotation !== undefined && `Rot ${Math.round(v.rotation)}°`,
+    v.color && `RGB ${Math.round(v.color.r * 255)},${Math.round(v.color.g * 255)},${Math.round(v.color.b * 255)}`,
+    v.zoom !== undefined && `Zoom ${Math.round(v.zoom * 100)}%`,
+    v.fx && `FX ${Object.keys(v.fx).join(", ")}`,
+  ].filter(Boolean).join(" · ");
+  return (
+    <div className="modal-bg" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="modal cue-editor">
+        <h3>Edit cue {cue.page}.{cue.slot}</h3>
+        <div className="ce-grid">
+          <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
+          <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>
+          <div className="seg">{(["toggle", "flash", "restart"] as const).map((m) => <Btn key={m} on={cue.mode === m} onClick={() => set({ mode: m })}>{m[0].toUpperCase() + m.slice(1)}</Btn>)}</div>
+        </div>
+        <div className="encoders">
+          <Encoder label="Fade in" value={cue.fadeIn} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ fadeIn: v })} />
+          <Encoder label="Fade out" value={cue.fadeOut} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ fadeOut: v })} />
+          <Encoder label="Delay" value={cue.delay} min={0} max={10} fmt={(v) => `${v.toFixed(1)} s`} onChange={(v) => set({ delay: v })} />
+        </div>
+        <div className="tool-title">Content ({rows.length} lasers)</div>
+        <div className="ce-content">
+          {rows.length ? rows.map(([id, v]) => (
+            <div key={id} className="ce-row"><b>Laser {id}</b><span>{fmtV(v)}</span>
+              <Btn kind="danger" onClick={() => { const n = { ...cue.content }; delete n[Number(id)]; set({ content: n }); }}>Remove</Btn></div>
+          )) : <p className="muted">Empty. Touch values in the programmer, then Update.</p>}
+        </div>
+        <div className="row">
+          <span className="muted">{Object.keys(s.touched).length ? `Programmer: ${Object.keys(s.touched).length} lasers with values` : "Programmer empty"}</span>
+          <Btn kind="store" disabled={!Object.keys(s.touched).length} onClick={() => send({ t: "cueOp", op: "update", page: cue.page, slot: cue.slot })}>Update from programmer</Btn>
+          <Btn kind="go" onClick={() => send({ t: "playCue", page: cue.page, slot: cue.slot, how: "restart" })}>Play</Btn>
+          <Btn onClick={onClose}>Close</Btn>
+        </div>
+      </div>
     </div>
   );
 }
@@ -717,13 +765,94 @@ export function SafetyPage({ s, send, be }: P) {
             </div>
           ))}
           <Btn onClick={() => send({ t: "setSafety", patch: { masks: [...sf.masks, { id: sf.masks.length + 1, name: `Mask ${sf.masks.length + 1}`, enabled: true, rect: [-0.3, -0.3, 0.3, 0.3] }] } })}>+ Add mask</Btn>
-          <div className="safety-preview">
-            <svg viewBox="-1.1 -1.1 2.2 2.2">
-              <rect x="-1" y="-1" width="2" height="2" className="frame-bounds" />
-              <rect x={sf.safeArea[0]} y={-sf.safeArea[3]} width={sf.safeArea[2] - sf.safeArea[0]} height={sf.safeArea[3] - sf.safeArea[1]} className="stage-safe" />
-              {sf.masks.filter((m) => m.enabled).map((m) => <rect key={m.id} x={m.rect[0]} y={-m.rect[3]} width={m.rect[2] - m.rect[0]} height={m.rect[3] - m.rect[1]} className="stage-mask" />)}
-            </svg>
-          </div>
+          <MaskEditor s={s} send={send} />
+        </div>
+      </div>
+      <BamEditor s={s} send={send} />
+    </div>
+  );
+}
+
+// Drag masks/safe area directly: drag inside to move, drag a corner handle to resize.
+function MaskEditor({ s, send }: { s: StudioState; send: (c: Command) => void }) {
+  const sf = s.safety;
+  const svg = useRef<SVGSVGElement>(null);
+  const drag = useRef<{ id: number | "safe"; mode: "move" | number; start: Vec2; rect: [number, number, number, number] } | null>(null);
+  const norm = (e: { clientX: number; clientY: number }): Vec2 => {
+    const r = svg.current!.getBoundingClientRect();
+    return { x: ((e.clientX - r.left) / r.width) * 2.2 - 1.1, y: 1.1 - ((e.clientY - r.top) / r.height) * 2.2 };
+  };
+  const put = (id: number | "safe", rect: [number, number, number, number]) => {
+    const r: [number, number, number, number] = [Math.min(rect[0], rect[2]), Math.min(rect[1], rect[3]), Math.max(rect[0], rect[2]), Math.max(rect[1], rect[3])];
+    if (id === "safe") send({ t: "setSafety", patch: { safeArea: r } });
+    else send({ t: "setSafety", patch: { masks: sf.masks.map((m) => (m.id === id ? { ...m, rect: r } : m)) } });
+  };
+  const down = (e: React.PointerEvent<SVGSVGElement>) => {
+    const t = e.target as Element;
+    const id = t.getAttribute("data-mask"), h = t.getAttribute("data-h");
+    if (!id) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const key = id === "safe" ? "safe" : Number(id);
+    const rect = key === "safe" ? sf.safeArea : sf.masks.find((m) => m.id === key)!.rect;
+    drag.current = { id: key, mode: h === null ? "move" : Number(h), start: norm(e), rect: [...rect] as [number, number, number, number] };
+  };
+  const move = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = drag.current; if (!d) return;
+    const p = norm(e), dx = p.x - d.start.x, dy = p.y - d.start.y;
+    const r = [...d.rect] as [number, number, number, number];
+    if (d.mode === "move") { r[0] += dx; r[2] += dx; r[1] += dy; r[3] += dy; }
+    else { const h = d.mode; if (h === 0 || h === 3) r[0] += dx; else r[2] += dx; if (h === 0 || h === 1) r[3] += dy; else r[1] += dy; }
+    put(d.id, r);
+  };
+  const handles = (id: number | "safe", [x0, y0, x1, y1]: number[]) => [[x0, y1], [x1, y1], [x1, y0], [x0, y0]].map(([x, y], i) =>
+    <rect key={i} data-mask={String(id)} data-h={i} x={x - 0.035} y={-y - 0.035} width="0.07" height="0.07" className="mask-handle" />);
+  return (
+    <div className="safety-preview">
+      <svg ref={svg} viewBox="-1.1 -1.1 2.2 2.2" onPointerDown={down} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerCancel={() => { drag.current = null; }}>
+        <rect x="-1" y="-1" width="2" height="2" className="frame-bounds" />
+        <rect data-mask="safe" x={sf.safeArea[0]} y={-sf.safeArea[3]} width={sf.safeArea[2] - sf.safeArea[0]} height={sf.safeArea[3] - sf.safeArea[1]} className="stage-safe edit" />
+        {handles("safe", sf.safeArea)}
+        {sf.masks.filter((m) => m.enabled).map((m) => (
+          <g key={m.id}>
+            <rect data-mask={m.id} x={m.rect[0]} y={-m.rect[3]} width={m.rect[2] - m.rect[0]} height={m.rect[3] - m.rect[1]} className="stage-mask edit" />
+            <text x={(m.rect[0] + m.rect[2]) / 2} y={-(m.rect[1] + m.rect[3]) / 2} className="mask-lbl" textAnchor="middle">{m.name}</text>
+            {handles(m.id, m.rect)}
+          </g>
+        ))}
+      </svg>
+      <p className="muted">Drag a mask or the green safe area to move it; drag a corner to resize.</p>
+    </div>
+  );
+}
+
+// Beam Attenuation Map: paint cells per zone with a brush value (0% blocks, 100% full).
+function BamEditor({ s, send }: { s: StudioState; send: (c: Command) => void }) {
+  const [zid, setZid] = useState(1);
+  const [brush, setBrush] = useState(0.3);
+  const painting = useRef(false);
+  const z = s.zones.find((x) => x.id === zid)!;
+  const { cols, rows, cells } = z.bam;
+  const paint = (i: number) => { if (cells[i] !== brush) { const n = cells.slice(); n[i] = brush; send({ t: "setZoneBam", zone: zid, cells: n }); } };
+  return (
+    <div className="panel bam">
+      <div className="tool-title">BAM — beam attenuation map</div>
+      <div className="seg">{s.zones.map((x) => <Btn key={x.id} on={x.id === zid} onClick={() => setZid(x.id)}>Zone {x.id}</Btn>)}</div>
+      <div className="bam-body">
+        <div className="bam-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}
+          onPointerUp={() => { painting.current = false; }} onPointerLeave={() => { painting.current = false; }}>
+          {cells.map((v, i) => (
+            <div key={i} className="bam-cell" style={{ background: `rgba(255,255,255,${v})` }}
+              onPointerDown={(e) => { (e.currentTarget.parentElement as HTMLElement).releasePointerCapture?.(e.pointerId); painting.current = true; paint(i); }}
+              onPointerEnter={() => painting.current && paint(i)}>
+              <span>{Math.round(v * 100)}</span>
+            </div>
+          ))}
+        </div>
+        <div className="bam-tools">
+          <div className="tool-title">Brush</div>
+          {[0, 0.3, 0.6, 1].map((b) => <Btn key={b} on={brush === b} onClick={() => setBrush(b)}>{Math.round(b * 100)}%</Btn>)}
+          <Btn kind="warn" onClick={() => send({ t: "setZoneBam", zone: zid, cells: cells.map(() => 1) })}>Reset</Btn>
+          <span className="muted">{rows}×{cols} · audience rows at bottom</span>
         </div>
       </div>
     </div>

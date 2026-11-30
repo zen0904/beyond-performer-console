@@ -39,6 +39,11 @@ export type Cue = {
   running: boolean;
   mode: "toggle" | "flash" | "restart";
   transition: number; // s
+  fadeIn: number; // s
+  fadeOut: number; // s
+  delay: number; // s
+  // Stored programmer values per laser (only the attributes that were touched).
+  content: Record<number, Partial<Laser>>;
 };
 
 export type ShapeKind =
@@ -91,6 +96,8 @@ export type Zone = {
   // Live Control of the zone: the Program page's position/size/rotation write here,
   // never into geometry (calibration) or the projector.
   live: { brightness: number; size: number; speed: number; posX: number; posY: number; sizeX: number; sizeY: number; rotation: number };
+  // Beam Attenuation Map: brightness multiplier per cell (0 = blocked, 1 = full).
+  bam: { cols: number; rows: number; cells: number[] };
 };
 
 export type Projector = {
@@ -163,6 +170,8 @@ export type StudioState = {
   paused: boolean;
   lasers: Laser[];
   selection: number[];
+  // Programmer: attributes touched since the last Clear, per laser (like MA's red values).
+  touched: Record<number, string[]>;
   groups: Group[];
   presets: Preset[];
   activePresets: Record<PoolKind, number | null>;
@@ -189,6 +198,10 @@ export const hasLiveOffset = (l: Laser) =>
   Math.abs(l.pos.x - LIVE_DEFAULT.pos.x) > 1e-3 || Math.abs(l.pos.y - LIVE_DEFAULT.pos.y) > 1e-3 ||
   Math.abs(l.size.x - LIVE_DEFAULT.size.x) > 1e-3 || Math.abs(l.size.y - LIVE_DEFAULT.size.y) > 1e-3 ||
   Math.abs(l.rotation - LIVE_DEFAULT.rotation) > 1e-3;
+
+// Programmer attribute families.
+export const attrFamily = (attr: string) =>
+  attr === "x" || attr === "y" ? "pos" : attr === "sizeX" || attr === "sizeY" ? "size" : ["r", "g", "b", "a"].includes(attr) ? "color" : attr;
 
 export const cueKey = (c: { page: number; slot: number }) => `${c.page}:${c.slot}`;
 
@@ -235,7 +248,8 @@ export function initialState(): StudioState {
         name: used ? `${CUE_NAMES[(s + p) % CUE_NAMES.length]} ${s}` : "",
         color: used ? CUE_COLORS[(s * 3 + p) % CUE_COLORS.length] : "",
         shape: SHAPES[(s + p) % SHAPES.length],
-        running: false, mode: "toggle", transition: 0,
+        running: false, mode: "toggle", transition: 0, fadeIn: 0, fadeOut: 0, delay: 0,
+        content: used ? { 1: { pos: { x: (s % 5) / 5 - 0.4, y: 0.2 } } } : {},
       });
     }
   const presets: Preset[] = [];
@@ -258,6 +272,7 @@ export function initialState(): StudioState {
     routing: `FB4 #${l.id}`, geometry: defaultGeometry(),
     mesh: { cols: 2, rows: 2, points: gridMesh(2, 2) },
     live: { brightness: 1, size: 1, speed: 1, posX: 0, posY: 0, sizeX: 0.6, sizeY: 0.6, rotation: 0 },
+    bam: { cols: 8, rows: 6, cells: Array.from({ length: 48 }, (_, i) => (i >= 40 ? 0.3 : 1)) },
   }));
   const projectors: Projector[] = lasers.map((l) => ({
     id: l.id, name: `FB4 ${l.id}`, serial: `FB4-${(1200 + l.id * 17).toString(16).toUpperCase()}`,
@@ -267,7 +282,7 @@ export function initialState(): StudioState {
   }));
 
   return {
-    connected: true, paused: false, lasers, selection: [],
+    connected: true, paused: false, lasers, selection: [], touched: {},
     groups: [
       { id: "all", name: "ALL", members: all, builtin: true },
       { id: "odd", name: "ODD", members: all.filter((i) => i % 2), builtin: true },

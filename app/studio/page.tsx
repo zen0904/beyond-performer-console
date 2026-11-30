@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import "./studio.css";
 import { useStudio } from "./store";
 import { StageView } from "./stage";
+import { CommandLine } from "./cmdline";
 import {
   AttributeBar, CueGrid, FilePage, FxEditor, LivePage, PresetPool, ProjectorPage, QuickFxPool,
   SafetyPage, SelectionBar, ShapeEditor, StatusBar, TimelinePage, ZonePage,
@@ -34,7 +35,9 @@ export default function Studio() {
       if (fn) { const p = PAGES[Number(fn[1]) - 1]; if (p) { e.preventDefault(); setPage(p[0]); } return; }
       if ((e.ctrlKey || e.metaKey) && e.key === "s") { e.preventDefault(); send({ t: "saveWorkspace" }); }
       if ((e.ctrlKey || e.metaKey) && e.key === "a") { e.preventDefault(); send({ t: "selectLasers", ids: s.lasers.map((l) => l.id) }); }
-      if (e.key === "Escape") send({ t: "selectLasers", ids: [] });
+      if (e.key === "Escape") send({ t: "clear" });
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); send({ t: e.shiftKey ? "redo" : "undo" }); }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") { e.preventDefault(); send({ t: "redo" }); }
       if (e.key === " " && page === "timeline") { e.preventDefault(); send({ t: "setTimeline", patch: { playing: !s.timeline.playing } }); }
       if (/^[1-8]$/.test(e.key) && !e.ctrlKey) {
         const id = Number(e.key);
@@ -89,6 +92,7 @@ export default function Studio() {
         ))}
       </nav>
       <main className="pagebody">{main}</main>
+      <CommandLine s={s} send={send} keypad={!desk} />
     </div>
   );
 }

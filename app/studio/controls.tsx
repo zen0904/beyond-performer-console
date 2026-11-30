@@ -59,16 +59,16 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt }: 
   );
 }
 
-export function Encoder({ label, value, min = 0, max = 1, onChange, fmt, cap, reset }: {
+export function Encoder({ label, value, min = 0, max = 1, onChange, fmt, cap, reset, modified }: {
   label: string; value: number; min?: number; max?: number; onChange: (v: number) => void;
-  fmt?: (v: number) => string; cap?: Capability; reset?: number;
+  fmt?: (v: number) => string; cap?: Capability; reset?: number; modified?: boolean;
 }) {
   const { shown, touching, handlers } = useRelativeDrag(value, min, max, onChange, "x", 260);
   const pct = (shown - min) / (max - min);
   const ro = cap === "readOnly";
   const step = (dir: number) => onChange(clamp(value + dir * (max - min) / 100, min, max));
   return (
-    <div className={`encoder ${touching ? "touching" : ""} ${ro ? "ro" : ""}`}>
+    <div className={`encoder ${touching ? "touching" : ""} ${ro ? "ro" : ""} ${modified ? "modified" : ""}`}>
       <button className="enc-step" onClick={() => step(-1)} disabled={ro}>‹</button>
       <div className="enc-body" {...(ro ? {} : handlers)}
         onWheel={(e) => !ro && step(e.deltaY < 0 ? 1 : -1)}
