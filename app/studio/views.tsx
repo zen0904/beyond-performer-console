@@ -1,5 +1,5 @@
 "use client";
-import React, { useRef, useState, type PointerEvent } from "react";
+import React, { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Backend, Command, Feature } from "./backend";
 import {
   cueKey, gridMesh, hasLiveOffset, attrFamily,
@@ -259,6 +259,19 @@ const CUE_SWATCH = ["#ff3b3b", "#ffb020", "#f4e04d", "#3ddc6a", "#2fd2e0", "#3b7
 function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Command) => void; cue: Cue; onClose: () => void }) {
   const set = (patch: Partial<Cue>) => send({ t: "setCue", page: cue.page, slot: cue.slot, patch });
   const rows = Object.entries(cue.content);
+  const [frameTimeMs, setFrameTimeMs] = useState(0);
+  const hasNativeFrame = Boolean(cue.nativeThumbnail);
+  useEffect(() => {
+    if (!hasNativeFrame) return;
+    const timeout = setTimeout(() => send({
+      t: "previewNativeCueFrame", page: cue.page, slot: cue.slot, timeMs: frameTimeMs,
+    }), 100);
+    return () => clearTimeout(timeout);
+  }, [cue.page, cue.slot, frameTimeMs, hasNativeFrame]);
+  const preview = s.nativeFramePreview?.page === cue.page
+    && s.nativeFramePreview?.slot === cue.slot
+    && s.nativeFramePreview?.timeMs === frameTimeMs
+    ? s.nativeFramePreview.dataUrl : cue.nativeThumbnail;
   const fmtV = (v: Partial<Laser>) => [
     v.pos && `Pos ${v.pos.x.toFixed(2)}, ${v.pos.y.toFixed(2)}`,
     v.size && `Size ${Math.round(v.size.x * 100)}×${Math.round(v.size.y * 100)}%`,
@@ -272,6 +285,18 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
       <div className="modal cue-editor">
         <h3>Edit cue {cue.page}.{cue.slot}</h3>
         {cue.nativeCueType !== undefined && <span className="muted">BEYOND CueType: {cue.nativeCueType}</span>}
+        {hasNativeFrame && <div className="panel">
+          <div className="tool-title">BEYOND Native Frame · time preview</div>
+          <img src={preview} alt="BEYOND rendered Cue frame"
+            style={{ display: "block", width: 256, height: 256, maxWidth: "100%",
+              objectFit: "contain", background: "#000", margin: "0 auto 10px" }} />
+          <input type="range" min={0} max={Math.max(10000, frameTimeMs)}
+            step={50} value={frameTimeMs}
+            onChange={(e) => setFrameTimeMs(Number(e.target.value))} />
+          <label>Time (ms) <input type="number" min={0} value={frameTimeMs}
+            onChange={(e) => setFrameTimeMs(Math.max(0, Math.trunc(Number(e.target.value))))} /></label>
+          <span className="muted">Original BEYOND-rendered PNG, not editable vector points</span>
+        </div>}
         <div className="ce-grid">
           <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>

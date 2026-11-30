@@ -185,6 +185,7 @@ export type StudioState = {
   cues: Cue[];
   focusedCue: string | null;
   cueMode: "single" | "multi";
+  nativeFramePreview?: { page: number; slot: number; timeMs: number; dataUrl: string };
   shapes: ShapeObj[];
   frame: FrameSettings;
   fx: FxNode[];

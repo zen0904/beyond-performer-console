@@ -98,6 +98,12 @@ enum ClientPacket {
         request_id: String,
         page: u32,
     },
+    QueryNativeCueFrame {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        time_ms: u32,
+    },
     QueryObject {
         request_id: String,
         property: String,
@@ -309,6 +315,14 @@ enum ServerPacket {
     NativeCuePlayers {
         protocol: &'static str,
         active_players: Vec<cue_mobo::NativeCuePlayer>,
+    },
+    NativeCueFrame {
+        protocol: &'static str,
+        request_id: String,
+        page: u32,
+        slot: u32,
+        time_ms: u32,
+        png_base64: String,
     },
     NativeCueThumbnails {
         protocol: &'static str,
@@ -1616,6 +1630,14 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
+        ClientPacket::QueryNativeCueFrame {
+            request_id, page, slot, time_ms,
+        } => match cue_mobo::read_cue_frame(page, slot, time_ms, beyond_host) {
+            Ok(png_base64) => Some(ServerPacket::NativeCueFrame {
+                protocol: PROTOCOL, request_id, page, slot, time_ms, png_base64,
+            }),
+            Err(error) => Some(error_packet(Some(request_id), error)),
+        },
         ClientPacket::QueryNativeZoneDistribution { request_id, zone } => {
             #[cfg(windows)]
             let result = zone_ui::read_distribution(zone, || {

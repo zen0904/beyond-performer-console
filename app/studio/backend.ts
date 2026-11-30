@@ -20,6 +20,7 @@ export type Command =
   | { t: "stopAll" }
   | { t: "cueOp"; op: "store" | "update" | "rename" | "delete" | "move" | "copy"; page: number; slot: number; to?: number; name?: string }
   | { t: "focusCue"; page: number; slot: number }
+  | { t: "previewNativeCueFrame"; page: number; slot: number; timeMs: number }
   | { t: "setCueMode"; mode: "single" | "multi" }
   | { t: "setShapes"; shapes: ShapeObj[] }
   | { t: "setFrame"; key: string; value: number }
@@ -153,6 +154,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
   const mapL = (ids: number[], f: (l: Laser) => Laser) =>
     s.lasers.map((l) => (ids.includes(l.id) ? f(l) : l));
   switch (c.t) {
+    case "previewNativeCueFrame": return s;
     case "selectLasers": return { ...s, selection: [...new Set(c.ids)] };
     case "saveGroup":
       return { ...s, groups: [...s.groups, { id: `g${Date.now()}`, name: c.name, members: c.members }] };

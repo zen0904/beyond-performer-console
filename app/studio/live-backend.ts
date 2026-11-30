@@ -16,7 +16,7 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   bam: "writeOnly",
   safety: "writeOnly",
 };
-const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage"]);
+const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame"]);
 
 function blankStudio(countP = 1, countZ = 1): StudioState {
   const s = initialState();
@@ -772,6 +772,19 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot, kind: "captionColor",
           }).catch((e: Error) => this.log("Cue caption readback: " + e.message));
         }
+        return;
+      }
+      case "previewNativeCueFrame": {
+        const result = await this.request("queryNativeCueFrame", {
+          page: cmd.page, slot: cmd.slot, timeMs: cmd.timeMs,
+        }, "nativeCueFrame");
+        if (typeof result.pngBase64 !== "string") {
+          throw new Error("BEYOND did not return native Frame PNG");
+        }
+        this.emit({ ...this.state, nativeFramePreview: {
+          page: cmd.page, slot: cmd.slot, timeMs: cmd.timeMs,
+          dataUrl: "data:image/png;base64," + result.pngBase64,
+        } });
         return;
       }
       case "playCue": await c("playCue", { page: cmd.page, slot: cmd.slot, action: cmd.how }); break;

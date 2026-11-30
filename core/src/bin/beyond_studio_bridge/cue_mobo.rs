@@ -324,3 +324,80 @@ where
         }
     }
 }
+
+/// Render one native BEYOND Cue frame at a chosen timeline position.
+pub fn read_cue_frame(page: u32, slot: u32, time_ms: u32, host: &str) -> Result<String, String> {
+    if page == 0 || slot == 0 || slot > 256 {
+        return Err("Cue page/slot must be 1-based (slot 1..256)".into());
+    }
+    let lock = MOBO_SESSION.get_or_init(|| Mutex::new(None));
+    let mut session = lock.lock().map_err(|e| e.to_string())?;
+    if session.is_none() {
+        *session = Some(connect_native(host)?);
+    }
+    let result = fetch_cue_frame(session.as_mut().unwrap(), page, slot, time_ms);
+    if result.is_err() {
+        *session = None;
+    }
+    result
+}
+
+fn fetch_cue_frame(
+    ws: &mut MoboSocket,
+    page: u32,
+    slot: u32,
+    time_ms: u32,
+) -> Result<String, String> {
+    request(
+        ws,
+        json!({
+            "Cmd":"cuethumb",
+            "size":256,
+            "page":page - 1,
+            "cue":slot - 1,
+            "time":time_ms,
+            "backcolor":"$000000"
+        }),
+    )?;
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) {
+        match ws.read() {
+            Ok(Message::Binary(data)) => {
+                let bytes = data.as_ref();
+                if bytes.len() < 48
+                    || u32::from_le_bytes(bytes[0..4].try_into().unwrap()) != 0x1776_6554
+                    || u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize != bytes.len()
+                    || &bytes[40..48] != b"\x89PNG\r\n\x1a\n"
+                {
+                    continue;
+                }
+                let id = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
+                if id & 0xffff == page - 1 && id >> 16 == slot - 1 {
+                    return Ok(encode_base64(&bytes[40..]));
+                }
+            }
+            Ok(Message::Text(raw)) => {
+                if let Ok(packet) = serde_json::from_str::<Value>(&raw) {
+                    if packet["topic"] == "error" {
+                        return Err(packet["text"]
+                            .as_str()
+                            .unwrap_or("native Cue frame error")
+                            .into());
+                    }
+                }
+            }
+            Ok(Message::Ping(bytes)) => {
+                ws.send(Message::Pong(bytes)).map_err(|e| e.to_string())?;
+            }
+            Ok(Message::Close(_)) => return Err("MoboLaser native Frame socket closed".into()),
+            Err(Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+                ) => {}
+            Err(e) => return Err(format!("MoboLaser native Frame: {e}")),
+            _ => {}
+        }
+    }
+    Err("BEYOND did not return the requested Cue frame".into())
+}
