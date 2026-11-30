@@ -720,7 +720,7 @@ export function ProjectorPage({ s, send, be }: P) {
         <div className="tool-title">Color levels / shift <CapBadge cap={cap(be, "colorCalibration")} /></div>
         <div className="sfaders">
           {(["r", "g", "b"] as const).map((c) => <Fader key={c} label={`${c.toUpperCase()} level`} color={{ r: "#e33", g: "#3c3", b: "#36f" }[c]} value={p.colorLevels[c]} onChange={(v) => set({ colorLevels: { ...p.colorLevels, [c]: v } })} />)}
-          {(["r", "g", "b"] as const).map((c) => <Fader key={`s${c}`} label={`${c.toUpperCase()} shift`} min={-10} max={10} fmt={(v) => v.toFixed(1)} value={p.colorShift[c]} onChange={(v) => set({ colorShift: { ...p.colorShift, [c]: v } })} />)}
+          <Fader label="Color shift" min={-10} max={10} fmt={(v) => v.toFixed(1)} value={p.colorShiftScalar} onChange={(v) => set({ colorShiftScalar: v })} />
         </div>
         <div className="tool-title">Output routing</div>
         <div className="routing">{s.zones.filter((z) => z.projectorIds.includes(pid)).map((z) => <span key={z.id} className="tag">Zone {z.id} → {p.name}</span>)}</div>

@@ -44,7 +44,7 @@ function blankStudio(countP = 1, countZ = 1): StudioState {
       ...s.projectors[i % s.projectors.length], id: i + 1, name: "Projector " + (i + 1),
       serial: "", online: false, enabled: false, scanRate: 0,
       colorLevels: { r: 1, g: 1, b: 1 },
-      colorShift: { r: 0, g: 0, b: 0 },
+      colorShiftScalar: 0,
     })),
     master: { ...s.master, brightness: 1 },
     safety: { ...s.safety, outputEnabled: false, blackout: false, masks: [], audienceScanning: false },
@@ -74,7 +74,7 @@ export class LiveBackend implements Backend {
   private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private pending = new Map<string, Pending>();
   private projectorQueries = new Map<string, number>();
-  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" }>();
+  private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" }>();
   private masterQueries = new Set<string>();
   private cuePages = new Set<number>();
   private queue: Promise<void> = Promise.resolve();
@@ -132,7 +132,7 @@ export class LiveBackend implements Backend {
     if (type === "queryCue") {
       this.cueQueries.set(requestId, {
         page: Number(data.page), slot: Number(data.slot),
-        kind: data.kind as "empty" | "playing",
+        kind: data.kind as "empty" | "playing" | "captionColor",
       });
     }
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
@@ -236,6 +236,7 @@ export class LiveBackend implements Backend {
             case "MaxRed": return { ...p, colorLevels: { ...p.colorLevels, r: v / 100 } };
             case "MaxGreen": return { ...p, colorLevels: { ...p.colorLevels, g: v / 100 } };
             case "MaxBlue": return { ...p, colorLevels: { ...p.colorLevels, b: v / 100 } };
+            case "ColorShift": return { ...p, colorShiftScalar: v };
             default: return p;
           }
         }) };
@@ -248,10 +249,16 @@ export class LiveBackend implements Backend {
         state = { ...state, cues: state.cues.map((cue) => {
           if (cue.page !== query.page || cue.slot !== query.slot) return cue;
           if (query.kind === "playing") return { ...cue, running: v > 0.5 };
+          if (query.kind === "captionColor") {
+            const rgb = Math.round(v) & 0xffffff;
+            const hex = (n: number) => n.toString(16).padStart(2, "0");
+            return { ...cue, color: "#" + hex(rgb & 0xff) + hex((rgb >>> 8) & 0xff) + hex((rgb >>> 16) & 0xff) };
+          }
           return v < 0.5 ? { ...cue, name: cue.name || "Cue " + cue.slot, color: cue.color || "#3b7bff", shape: "point" } : cue;
         }) };
         if (query.kind === "empty" && v < 0.5) {
           void this.request("queryCue", { page: query.page, slot: query.slot, kind: "playing" }).catch(() => {});
+          void this.request("queryCue", { page: query.page, slot: query.slot, kind: "captionColor" }).catch(() => {});
         }
       }
     }
@@ -358,7 +365,7 @@ export class LiveBackend implements Backend {
       }
       case "resetLive": await c("resetZoneLive", { ids: cmd.ids }); break;
       case "setProjector": {
-        if (Object.keys(cmd.patch).some((key) => ["colorShift", "enabled", "name", "serial", "online"].includes(key))) {
+        if (Object.keys(cmd.patch).some((key) => ["enabled", "name", "serial", "online"].includes(key))) {
           throw new Error("That projector field is not a native BEYOND setter");
         }
         await this.request("projectorPatch", { id: cmd.id, patch: cmd.patch });

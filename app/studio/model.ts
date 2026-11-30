@@ -110,7 +110,7 @@ export type Projector = {
   swapXY: boolean; invX: boolean; invY: boolean;
   scanRate: number;
   colorLevels: { r: number; g: number; b: number };
-  colorShift: { r: number; g: number; b: number };
+  colorShiftScalar: number;
 };
 
 export type Safety = {
@@ -278,7 +278,7 @@ export function initialState(): StudioState {
     id: l.id, name: `FB4 ${l.id}`, serial: `FB4-${(1200 + l.id * 17).toString(16).toUpperCase()}`,
     online: l.id !== 7, enabled: true, sizeX: 1, sizeY: 1, posX: 0, posY: 0,
     swapXY: false, invX: false, invY: false, scanRate: 30000,
-    colorLevels: { r: 1, g: 1, b: 1 }, colorShift: { r: 0, g: 0, b: 0 },
+    colorLevels: { r: 1, g: 1, b: 1 }, colorShiftScalar: 0,
   }));
 
   return {
