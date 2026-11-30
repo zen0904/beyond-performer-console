@@ -75,6 +75,8 @@ export class LiveBackend implements Backend {
   private readonly clientTag = "studio" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   private pending = new Map<string, Pending>();
   private projectorQueries = new Map<string, number>();
+  // Actual BEYOND 5.5 Zone names and single assigned ProjectorIndex.
+  private zoneQueries = new Map<string, { id: number; field: "Name" | "ProjectorIndex" }>();
   private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" }>();
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
@@ -134,6 +136,7 @@ export class LiveBackend implements Backend {
       this.pending.clear();
       this.projectorQueries.clear();
       this.cueQueries.clear();
+      this.zoneQueries.clear();
       this.masterQueries.clear();
       this.laserEnabledQueries.clear();
       this.cuePages.clear();
@@ -157,6 +160,8 @@ export class LiveBackend implements Backend {
     if (type === "queryObject" && typeof data.property === "string") {
       const cueType = /^WS\.(\d+)\.(\d+)\.CueType$/.exec(data.property);
       if (cueType) this.cueQueries.set(requestId, { page: Number(cueType[1]) + 1, slot: Number(cueType[2]) + 1, kind: "cueType" });
+      const zone = /^Zone\.(\d+)\.(Name|ProjectorIndex)$/.exec(data.property);
+      if (zone) this.zoneQueries.set(requestId, { id: Number(zone[1]) + 1, field: zone[2] as "Name" | "ProjectorIndex" });
     }
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
     if (type === "queryObject" && data.property === "Status.LaserEnabled") this.laserEnabledQueries.add(requestId);
@@ -203,6 +208,13 @@ export class LiveBackend implements Backend {
     }
     for (let id = 1; id <= countP; id++) {
       void this.request("queryProjector", { id }).catch((e: Error) => this.log("Projector " + id + " " + e.message));
+    }
+    for (let id = 1; id <= countZ; id++) {
+      const index = id - 1;
+      for (const field of ["Name", "ProjectorIndex"] as const) {
+        void this.request("queryObject", { property: "Zone." + index + "." + field })
+          .catch((e: Error) => this.log("Zone " + id + " " + field + ": " + e.message));
+      }
     }
     void this.request("queryObject", { property: "Master.Brightness" }).catch(() => {});
     void this.queryLaserEnabled();
@@ -419,6 +431,13 @@ export class LiveBackend implements Backend {
       // The BEYOND Object Tree exposes WS.<page>.<slot>.Caption as OSC text.
       // Keep authoritative labels, rather than pretending every Cue is "Cue N".
       if (typeof item.value === "string") {
+        const zone = this.zoneQueries.get(requestId);
+        if (zone?.field === "Name") {
+          this.zoneQueries.delete(requestId);
+          state = { ...state, zones: state.zones.map((z) =>
+            z.id === zone.id ? { ...z, name: item.value as string } : z) };
+          continue;
+        }
         const query = this.cueQueries.get(requestId);
         if (query?.kind === "caption") {
           this.cueQueries.delete(requestId);
@@ -462,6 +481,18 @@ export class LiveBackend implements Backend {
       } else if (this.laserEnabledQueries.has(requestId)) {
         this.laserEnabledQueries.delete(requestId);
         state = { ...state, safety: { ...state.safety, outputEnabled: v > 0.5 } };
+      } else if (this.zoneQueries.has(requestId)) {
+        const zone = this.zoneQueries.get(requestId)!;
+        this.zoneQueries.delete(requestId);
+        if (zone.field === "ProjectorIndex") {
+          // BEYOND Object Tree exposes 1-based ProjectorIndex; it is one
+          // native projector per zone, unlike Studio's local multi routing.
+          const projector = Math.round(v);
+          const ids = projector > 0 && projector <= state.projectors.length ? [projector] : [];
+          state = { ...state, zones: state.zones.map((z) =>
+            z.id === zone.id ? { ...z, projectorIds: ids,
+              routing: ids.length ? "Projector " + projector : "" } : z) };
+        }
       } else if (this.cueQueries.has(requestId)) {
         const query = this.cueQueries.get(requestId)!;
         this.cueQueries.delete(requestId);
