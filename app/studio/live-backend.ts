@@ -1049,6 +1049,27 @@ export class LiveBackend implements Backend {
         this.apply(cmd);
         this.scheduleRender();
         return;
+      case "setZoneUgc": {
+        // Rust MoboLaser writes the original Zone Setup calibration, verifies
+        // BEYOND's returned scalar, and returns its complete authoritative UGC.
+        // Do not update a local copy before the native write succeeds.
+        const field = cmd.field.charAt(0).toLowerCase() + cmd.field.slice(1);
+        const packet = await this.request("setNativeZoneUgc", {
+          zone: cmd.zone, field, value: cmd.value,
+        }, "nativeZoneCalibration");
+        this.applyNativeCalibration(cmd.zone, packet);
+        return;
+      }
+      case "setZoneMeshCorner": {
+        // The original Free-form Mesh protocol supports sparse corner edits;
+        // BEYOND may recalculate interior nodes, so refresh the whole grid.
+        const packet = await this.request("setNativeZoneMeshCorner", {
+          zone: cmd.zone, field: cmd.field, value: cmd.value,
+        }, "nativeZoneCalibration");
+        this.applyNativeCalibration(cmd.zone, packet);
+        await this.readNativeMeshNodes(cmd.zone);
+        return;
+      }
       case "queryZoneUgc": {
         await this.readNativeCalibration(cmd.zone);
         return;

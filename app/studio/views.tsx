@@ -749,10 +749,49 @@ function warp(g: ZoneGeometry, p: Vec2): Vec2 {
   return { x: x * Math.cos(a) - y * Math.sin(a) + g.posX, y: x * Math.sin(a) + y * Math.cos(a) + g.posY };
 }
 
+// Renders BEYOND's actual free-form Mesh node coordinates, not Studio's
+// simplified local warp/mesh approximation. Native nodes use signed 16-bit XY.
+function NativeMeshPreview({ mesh }: {
+  mesh: { cols: number; rows: number; points: Vec2[] };
+}) {
+  const { cols, rows, points } = mesh;
+  if (cols < 2 || rows < 2 || points.length !== cols * rows) return null;
+  const p = (index: number) => {
+    const point = points[index];
+    return String(point.x / 32767) + "," + String(-point.y / 32767);
+  };
+  const lines = [
+    ...Array.from({ length: rows }, (_, r) =>
+      Array.from({ length: cols }, (_, c) => p(r * cols + c)).join(" ")),
+    ...Array.from({ length: cols }, (_, c) =>
+      Array.from({ length: rows }, (_, r) => p(r * cols + c)).join(" ")),
+  ];
+  return <svg viewBox="-1.15 -1.15 2.3 2.3" style={{
+    display: "block", width: "100%", maxWidth: 340, aspectRatio: "1",
+    margin: "8px auto", background: "#080d17", border: "1px solid #384b59",
+    borderRadius: 6,
+  }} aria-label={"BEYOND original " + cols + " by " + rows + " mesh"}>
+    <rect x="-1" y="-1" width="2" height="2" fill="none"
+      stroke="#4f687a" strokeDasharray=".045,.045" strokeWidth=".008"/>
+    {lines.map((line, i) => <polyline key={i} points={line}
+      fill="none" stroke="#47b5bf" strokeWidth=".013" opacity=".85"/>)}
+    {points.map((pt, i) => <circle key={i} cx={pt.x / 32767}
+      cy={-pt.y / 32767} r={Math.max(.011, Math.min(.025, .15 / Math.max(cols, rows)))}
+      fill="#b6fcf1" />)}
+  </svg>;
+}
+
 export function ZonePage({ s, send, be }: P) {
   const [zid, setZid] = useState(1);
   const [tab, setTab] = useState<"geometry" | "mesh">("geometry");
   const [gbank, setGbank] = useState(0);
+  // Show original Mesh nodes automatically on zone selection instead of
+  // requiring a separate read click before the native preview is usable.
+  useEffect(() => {
+    if (be.name === "Windows / BEYOND native" && s.connected) {
+      be.send({ t: "queryZoneMeshNodes", zone: zid });
+    }
+  }, [be, zid, s.connected]);
   const z = s.zones.find((x) => x.id === zid)!;
   const projs = s.projectors.filter((p) => z.projectorIds.includes(p.id));
   const users = s.lasers.filter((l) => l.zoneIds.includes(z.id));
@@ -830,6 +869,7 @@ export function ZonePage({ s, send, be }: P) {
               Original Free-form Mesh: {z.nativeMeshGrid.cols} × {z.nativeMeshGrid.rows},
               {" "}{z.nativeMeshGrid.points.length} actual native nodes
             </div>
+            <NativeMeshPreview mesh={z.nativeMeshGrid} />
             <div style={{ overflow: "auto", maxHeight: 300, marginTop: 6 }}>
               <div style={{ display: "grid", gap: 4,
                   gridTemplateColumns: "repeat(" + z.nativeMeshGrid.cols + ", minmax(90px, 1fr))",
@@ -844,14 +884,29 @@ export function ZonePage({ s, send, be }: P) {
             </div>
           </>}
 
-          {z.nativeMeshCorners && <div className="muted" style={{ marginTop: 8 }}>
-            Native Mesh corners (full original Mesh nodes available separately):
-            {(["a", "b", "c", "d"] as const).map((point) => (
-              <span key={point} style={{ marginLeft: 10 }}>
-                {point.toUpperCase()} ({z.nativeMeshCorners![point + "x" as keyof typeof z.nativeMeshCorners]?.toFixed(2)},
-                {z.nativeMeshCorners![point + "y" as keyof typeof z.nativeMeshCorners]?.toFixed(2)})
-              </span>
-            ))}
+          {z.nativeMeshCorners && <div style={{ marginTop: 8 }}>
+            <div className="muted">Original Mesh corners · native BEYOND values (%)</div>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(115px, 1fr))", gap: 6, marginTop: 6 }}>
+              {(["ax", "ay", "bx", "by", "cx", "cy", "dx", "dy"] as const).map((field) => {
+                const current = z.nativeMeshCorners?.[field];
+                return <label className="muted" key={field}>
+                  {field.toUpperCase()}
+                  <input key={zid + "-" + field + "-" + current?.toFixed(4)}
+                    type="number" step="any"
+                    style={{ display: "block", width: "100%", marginTop: 3 }}
+                    defaultValue={current?.toFixed(4) ?? ""}
+                    onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                    onBlur={(e) => {
+                      if (current === undefined) return;
+                      const next = e.currentTarget.valueAsNumber;
+                      e.currentTarget.value = current.toFixed(4);
+                      if (Number.isFinite(next) && Math.abs(next - current) > 0.0001) {
+                        send({ t: "setZoneMeshCorner", zone: zid, field, value: next });
+                      }
+                    }} />
+                </label>;
+              })}
+            </div>
           </div>}
           {z.nativeUgc && <div style={{ display: "grid",
               gridTemplateColumns: "repeat(auto-fit, minmax(145px, 1fr))", gap: 6, marginTop: 8 }}>
