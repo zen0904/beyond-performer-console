@@ -36,12 +36,12 @@ const MAIN_GRID_RELEASE_GUARD_MS = 450;
 export type NativeCuePage = {
   page: number; pageCount: number; pages: string[];
   cueMode?: "single" | "multi";
-  cues: { slot: number; name: string; empty: boolean }[];
+  cues: { slot: number; name: string; comment?: string; empty: boolean }[];
   thumbnails: { slot: number; pngBase64: string }[];
   activePlayers: { page: number; slot: number }[];
 };
 let cueRequest: { page: number; sentAt: number } | null = null;
-let frameRequest: { page: number; slot: number; sentAt: number } | null = null;
+let frameRequest: { page: number; slot: number; timeMs: number; sentAt: number } | null = null;
 
 let socket: WebSocket | null = null;
 let state: TransportState = "disconnected";
@@ -485,7 +485,7 @@ export function queryNativeCuePage(page: number): boolean {
 export function queryNativeCueFrame(page: number, slot: number, timeMs: number): boolean {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
   if (frameRequest && Date.now() - frameRequest.sentAt < 4000) return false;
-  frameRequest = { page, slot, sentAt: Date.now() };
+  frameRequest = { page, slot, timeMs, sentAt: Date.now() };
   socket.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "queryNativeCueFrame",
     requestId: "performer-frame-" + ++nativeRequestNumber,
@@ -542,10 +542,11 @@ function handleBridgeMessage(raw: string) {
       return;
     }
     if (message.type === "nativeCueFrame" && message.requestId?.startsWith("performer-frame-")) {
+      const timeMs = frameRequest?.timeMs;
       frameRequest = null;
       if (message.pngBase64 && message.page && message.slot) {
         window.dispatchEvent(new CustomEvent("beyond-native-cue-frame", {
-          detail: { page: message.page, slot: message.slot, pngBase64: message.pngBase64 },
+          detail: { page: message.page, slot: message.slot, timeMs, pngBase64: message.pngBase64 },
         }));
       }
       return;

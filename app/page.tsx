@@ -21,6 +21,15 @@ type Layer = 1 | 2 | 3 | 4;
 type ButtonMode = "momentary" | "toggle" | "trigger";
 type TransportName = "usb" | "wifi" | null;
 
+const FX_SWATCH: Record<string, string> = {
+  red: "#f23439", orange: "#ff932f", yellow: "#ffe744", lime: "#aafa36",
+  green: "#36f36c", teal: "#28d9a1", cyan: "#22edff", aqua: "#46cbf3",
+  blue: "#3471ff", purple: "#a05dff", violet: "#a75ffd", magenta: "#fa50d3",
+  pink: "#ff6ba7", white: "#f6f9fb", amber: "#ffb641", black: "#10151a",
+};
+const fxSwatchColor = (name?: string | null) =>
+  name ? FX_SWATCH[name.replace(/^R>/i, "").trim().toLowerCase()] : undefined;
+
 const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(max, n));
 
 type FeedbackDetail = FeedbackItem | { controls?: FeedbackItem[] };
@@ -125,6 +134,7 @@ function Pad({
       } as React.CSSProperties)
     : undefined;
 
+  const fxSwatch = fxSwatchColor(nativeFxName);
   const shownLabel =
     id === "MASTER-2"
       ? "Blackout"
@@ -174,7 +184,11 @@ function Pad({
       {cue ? <>
         {cue.src ? <img className="native-cue-image" src={cue.src} alt={cue.name || ("Cue " + cue.slot)} draggable={false} /> : null}
         <span className="native-cue-name">{cue.name || (cue.src ? "Cue " + cue.slot : "")}</span>
-      </> : shownLabel ? <span>{shownLabel}</span> : null}
+      </> : shownLabel ? <>
+        {fxSwatch && <i className="native-fx-color-swatch"
+          style={{ backgroundColor: fxSwatch }} aria-hidden="true"/>}
+        <span>{shownLabel}</span>
+      </> : null}
     </button>
   );
 }
@@ -561,6 +575,9 @@ export default function Home() {
   const [nativeCue, setNativeCue] = useState<NativeCuePage | null>(null);
   const [playingCues, setPlayingCues] = useState<{ page: number; slot: number }[]>([]);
   const [animatedFrames, setAnimatedFrames] = useState<Record<number, string>>({});
+  const [previewSlot, setPreviewSlot] = useState<number | null>(null);
+  const [previewTimeMs, setPreviewTimeMs] = useState(0);
+  const [previewFrame, setPreviewFrame] = useState<{slot: number; timeMs: number; src: string} | null>(null);
   const playbackStarted = useRef<Map<string, number>>(new Map());
   const activePlayers = useRef<{ page: number; slot: number }[]>([]);
   const activePointers = useRef<Map<number, string>>(new Map());
@@ -652,6 +669,8 @@ export default function Home() {
   useEffect(() => {
     setNativeCue(null);
     setAnimatedFrames({});
+    setPreviewSlot(null);
+    setPreviewFrame(null);
     const onNativePage = (event: Event) => {
       const result = (event as CustomEvent<NativeCuePage>).detail;
       if (result.page !== cuePage) return;
@@ -693,6 +712,7 @@ export default function Home() {
     // There is no native player playhead timestamp, so animation phase is approximate.
     let roundRobin = 0;
     const timer = window.setInterval(() => {
+      if (previewSlot !== null) return;
       const running = activePlayers.current.filter((item) => item.page === cuePage);
       const keys = new Set(running.map((item) => item.page + ":" + item.slot));
       for (const key of playbackStarted.current.keys()) {
@@ -711,7 +731,32 @@ export default function Home() {
       queryNativeCueFrame(item.page, item.slot, (Date.now() - started) % 60000);
     }, 900);
     return () => window.clearInterval(timer);
-  }, [cuePage]);
+  }, [cuePage, previewSlot]);
+
+  // Inspector reuses the Rust 256px cuethumb(time) renderer. It never triggers playback.
+  useEffect(() => {
+    if (previewSlot === null) return;
+    const receive = (event: Event) => {
+      const frame = (event as CustomEvent<{
+        page: number; slot: number; timeMs?: number; pngBase64: string
+      }>).detail;
+      if (frame.page === cuePage && frame.slot === previewSlot && frame.timeMs === previewTimeMs) {
+        setPreviewFrame({ slot: frame.slot, timeMs: previewTimeMs,
+          src: "data:image/png;base64," + frame.pngBase64 });
+      }
+    };
+    window.addEventListener("beyond-native-cue-frame", receive);
+    // A previous playing-cue thumbnail may still be in flight when inspector opens.
+    const timer = window.setInterval(() => {
+      if (queryNativeCueFrame(cuePage, previewSlot, previewTimeMs)) {
+        window.clearInterval(timer);
+      }
+    }, 220);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beyond-native-cue-frame", receive);
+    };
+  }, [cuePage, previewSlot, previewTimeMs]);
 
   const onEvent = useCallback<EventSink>((type, id, value, pointerId) => {
     if (type === "controlDown") activePointers.current.set(pointerId, id);
@@ -729,7 +774,7 @@ export default function Home() {
       }
       return;
     }
-    const cueButton = /^G1-(\\d+)$/.exec(id);
+    const cueButton = /^G1-(\d+)$/.exec(id);
     if (cueButton && layer === 1 && nativeCue?.page === cuePage
         && [1, 2, 3, 4].includes(gridMode ?? -1)) {
       const slot = Number(cueButton[1]);
@@ -784,6 +829,21 @@ export default function Home() {
   ));
   const cueNames = new Map((nativeCue?.cues ?? []).map((item) => [item.slot, item]));
   const playingSlots = new Set(playingCues.filter((item) => item.page === cuePage).map((item) => item.slot));
+  const previewSlots = nativeCue?.cues.filter((cue) => !cue.empty).map((cue) => cue.slot) ?? [];
+  const selectedPreviewCue = nativeCue?.cues.find((cue) => cue.slot === previewSlot);
+  const openPreview = () => {
+    const first = playingCues.find((item) => item.page === cuePage)?.slot
+      ?? previewSlots[0];
+    if (first === undefined) return;
+    setPreviewSlot(first);
+    setPreviewTimeMs(0);
+    setPreviewFrame(null);
+  };
+  const selectPreviewSlot = (slot: number) => {
+    setPreviewSlot(slot);
+    setPreviewTimeMs(0);
+    setPreviewFrame(null);
+  };
 
   return (
     <main className="surface">
@@ -831,6 +891,12 @@ export default function Home() {
               P{cuePage} {nativeCue?.pages[cuePage - 1] ?? ""} · BEYOND
             </span>}
           </div>
+          {layer === 1 && <button
+            className="cue-inspect-open" type="button"
+            disabled={!nativeCue || previewSlots.length === 0}
+            onClick={openPreview} title="在不播放的情況下放大檢查原廠 Cue 動畫">
+            放大預覽
+          </button>}
           <div className="grid grid1">
             {Array.from({ length: 48 }, (_, i) => (
               <Pad key={i} id={"G1-" + (i+1)} onEvent={onEvent}
@@ -953,6 +1019,64 @@ export default function Home() {
         </div>
       </section>
 
+      {previewSlot !== null && layer === 1 && <div
+        className="live-preview-backdrop"
+        onPointerDown={(event) => { if (event.target === event.currentTarget) setPreviewSlot(null); }}>
+        <section className="live-preview-dialog" role="dialog" aria-label="BEYOND Cue 原生預覽">
+          <header className="live-preview-header">
+            <strong>BEYOND 原生 Cue 預覽</strong>
+            <button type="button" onClick={() => setPreviewSlot(null)}>關閉 ×</button>
+          </header>
+          <div className="live-preview-content">
+            <div className="live-preview-picture">
+              {(previewFrame?.slot === previewSlot && previewFrame.timeMs === previewTimeMs
+                ? previewFrame.src : cueImages.get(previewSlot)) &&
+                <img
+                  src={previewFrame?.slot === previewSlot && previewFrame.timeMs === previewTimeMs
+                    ? previewFrame.src : cueImages.get(previewSlot)}
+                  alt={selectedPreviewCue?.name ?? "Cue"}
+                  draggable={false}/>}
+            </div>
+            <div className="live-preview-fields">
+              <div className="live-preview-status">
+                P{cuePage} · Cue {previewSlot}
+                {playingSlots.has(previewSlot) && <b> 播放中</b>}
+              </div>
+              <strong>{selectedPreviewCue?.name || "未命名 Cue"}</strong>
+              {selectedPreviewCue?.comment && <p className="live-preview-comment">
+                {selectedPreviewCue.comment}
+              </p>}
+              <label>選擇 Cue
+                <select value={previewSlot}
+                  onChange={(event) => selectPreviewSlot(Number(event.target.value))}>
+                  {nativeCue?.cues.filter((cue) => !cue.empty).map((cue) =>
+                    <option key={cue.slot} value={cue.slot}>
+                      {cue.slot} · {cue.name || "未命名"}
+                    </option>)}
+                </select>
+              </label>
+              <div className="live-preview-nav">
+                <button type="button" disabled={previewSlots.indexOf(previewSlot) <= 0}
+                  onClick={() => selectPreviewSlot(previewSlots[previewSlots.indexOf(previewSlot) - 1])}>
+                  上一格
+                </button>
+                <button type="button" disabled={previewSlots.indexOf(previewSlot) >= previewSlots.length - 1}
+                  onClick={() => selectPreviewSlot(previewSlots[previewSlots.indexOf(previewSlot) + 1])}>
+                  下一格
+                </button>
+              </div>
+              <label>動畫影格 · {(previewTimeMs / 1000).toFixed(2)} 秒
+                <input type="range" min="0" max="20000" step="250" value={previewTimeMs}
+                  onChange={(event) => {
+                    setPreviewTimeMs(Number(event.target.value));
+                    setPreviewFrame(null);
+                  }}/>
+              </label>
+              <small>從 BEYOND 取得 256px 原生影格；預覽不會觸發 Cue。</small>
+            </div>
+          </div>
+        </section>
+      </div>}
       <div className="status">
         LAYER {layer} · {LAYER_NAMES[layer]} · {activeCount} TOUCH ·
         BEYOND {engineOnline ? "ONLINE" : "OFFLINE"} · TRANSPORT {transport.active ? transport.active.toUpperCase() : "OFF"} ·
