@@ -569,6 +569,7 @@ export default function Home() {
   const [activeCount, setActiveCount] = useState(0);
   const [engineOnline, setEngineOnline] = useState(false);
   const [gridMode, setGridMode] = useState<number | null>(null);
+  const [nativeBpm, setNativeBpm] = useState<number | null>(null);
   const [fxNames, setFxNames] = useState<Record<number, string>>({});
   const [fxSelected, setFxSelected] = useState<Record<number, number>>({});
   const [transport, setTransport] = useState<{
@@ -595,6 +596,9 @@ export default function Home() {
     const modeHandler = (event: Event) => {
       setGridMode((event as CustomEvent<{mode:number}>).detail.mode);
     };
+    const bpmHandler = (event: Event) => {
+      setNativeBpm((event as CustomEvent<{bpm:number}>).detail.bpm);
+    };
     const fxHandler = (event: Event) => {
       const { line, cell } = (event as CustomEvent<{line:number;cell:number}>).detail;
       setFxSelected((prev) => prev[line] === cell ? prev : { ...prev, [line]: cell });
@@ -604,6 +608,7 @@ export default function Home() {
     };
     window.addEventListener("beyond-native-grid-mode", modeHandler as EventListener);
     window.addEventListener("beyond-native-fx-active", fxHandler as EventListener);
+    window.addEventListener("beyond-native-bpm", bpmHandler as EventListener);
     window.addEventListener("beyond-native-layer", layerHandler as EventListener);
     window.addEventListener("beyond-transport-state", transportHandler as EventListener);
     window.addEventListener("beyond-engine-state", engineHandler as EventListener);
@@ -614,6 +619,7 @@ export default function Home() {
       window.removeEventListener("beyond-engine-state", engineHandler as EventListener);
       window.removeEventListener("beyond-native-grid-mode", modeHandler as EventListener);
       window.removeEventListener("beyond-native-fx-active", fxHandler as EventListener);
+      window.removeEventListener("beyond-native-bpm", bpmHandler as EventListener);
       window.removeEventListener("beyond-native-layer", layerHandler as EventListener);
     };
   }, []);
@@ -871,7 +877,7 @@ export default function Home() {
             <div className="named-key" key={label}>
               <span>{label}</span>
               <Pad id={`BPM-${i+1}`} onEvent={onEvent}/>
-              <small>BPM</small>
+              <small>{i === 3 && nativeBpm !== null ? Math.round(nativeBpm) + " BPM" : "BPM"}</small>
             </div>
           ))}
         </div>

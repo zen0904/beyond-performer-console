@@ -53,6 +53,8 @@ let cacheLoaded = false;
 let activeControlLayer: Layer = 1;
 let nativeEngineOnline = false;
 let nativeQueryTick = 0;
+let nativeBpm: number | null = null;
+let bpmTapTimes: number[] = [];
 const commandPending = new Map<string, (accepted: boolean) => void>();
 
 export function setActiveControlLayer(layer: Layer) {
@@ -401,6 +403,7 @@ function queryNativeLiveState() {
     ["pause", "Master.Pause"],
     ["gridmode", "GetGrid1Mode"],
     ["layer", "GetMidiDeviceLayer"],
+    ["bpm", "Master.BPM"],
     ...Array.from({ length: 4 }, (_, i) => ["fxsel" + i, "Master.Fx" + (i + 1)]),
   ];
   const readback = [
@@ -599,6 +602,11 @@ function handleBridgeMessage(raw: string) {
         } else if (key.startsWith("/beyond-studio/query/performer-gridmode-")) {
           window.dispatchEvent(new CustomEvent("beyond-native-grid-mode", {
             detail: { mode: Math.round(value) },
+          }));
+        } else if (key.startsWith("/beyond-studio/query/performer-bpm-")) {
+          nativeBpm = value;
+          window.dispatchEvent(new CustomEvent("beyond-native-bpm", {
+            detail: { bpm: value },
           }));
         } else if (key.startsWith("/beyond-studio/query/performer-fxsel")) {
           const match = /^\/beyond-studio\/query\/performer-fxsel([0-3])-\d+$/.exec(key);
@@ -908,6 +916,31 @@ export function sendControlEvent(
   if (isNativeBridge()) {
     // Native Object Tree controls were read/write verified with BEYOND 5.5.
     // LAYER selection uses MIDI surface layer property, not the inactive SDK MIDI mapping.
+    const bpmButton = /^BPM-([124])$/.exec(uiId);
+    if (bpmButton) {
+      if (type !== "controlDown") return type === "controlUp" || type === "controlCancel";
+      const action = Number(bpmButton[1]);
+      if (action === 1 && nativeBpm !== null) {
+        return sendNativeObject("Master.BPM", nativeBpm / 2);
+      }
+      if (action === 2 && nativeBpm !== null) {
+        return sendNativeObject("Master.BPM", nativeBpm * 2);
+      }
+      if (action === 4) {
+        const now = performance.now();
+        if (bpmTapTimes.length && now - bpmTapTimes[bpmTapTimes.length - 1] > 3000) {
+          bpmTapTimes = [];
+        }
+        bpmTapTimes.push(now);
+        bpmTapTimes = bpmTapTimes.slice(-4);
+        if (bpmTapTimes.length >= 2) {
+          const span = now - bpmTapTimes[0];
+          const bpm = 60000 * (bpmTapTimes.length - 1) / span;
+          return sendNativeObject("Master.BPM", bpm);
+        }
+        return true;
+      }
+    }
     const layerButton = /^LAYER-([1-4])$/.exec(uiId);
     if (layerButton) {
       if (type === "controlDown") return sendNativeObject("Midi1.Layer", Number(layerButton[1]));
