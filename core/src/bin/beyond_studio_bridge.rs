@@ -2137,7 +2137,7 @@ fn handle_packet(
                 if !native_page.cues.iter().any(|cue| cue.slot == slot && cue.empty) {
                     return Err("Native Store needs a confirmed empty BEYOND Cue slot".into());
                 }
-                let (bytes, expected_points) = build_ilda_bytes(
+                let (bytes, _expected_points) = build_ilda_bytes(
                     &name, frames, fps, start_time_seconds, &shapes, &fx, bpm, &frame,
                 )?;
                 let nonce = std::time::SystemTime::now()
@@ -2156,12 +2156,29 @@ fn handle_packet(
                         if let Ok(cue) = cue_memory::read_native_raw_cue(page, slot) {
                             if cue.frames.len() == usize::from(frames)
                                 && cue.frames.iter().all(|f|
-                                    f.format == 0x65 && f.point_count > 0)
+                                    f.format == 0x65 && f.point_count > 0
+                                    && f.points.len() == f.point_count as usize)
                             {
+                                // Report the actual native Frame point count,
+                                // never an estimate based on the ILDA source.
+                                let actual_points = cue.frames.iter()
+                                    .map(|f| f.points.len()).sum();
                                 backend.lock().map_err(|e| e.to_string())?
                                     .set_cue_caption(page, slot, &name)
                                     .map_err(|e| format!("{e:?}"))?;
-                                return Ok((cue.frames.len(), expected_points));
+                                for _ in 0..12 {
+                                    if let Ok(after) =
+                                        cue_memory::read_native_raw_cue(page, slot)
+                                    {
+                                        if after.cue_name == name {
+                                            return Ok((after.frames.len(), actual_points));
+                                        }
+                                    }
+                                    std::thread::sleep(
+                                        std::time::Duration::from_millis(100),
+                                    );
+                                }
+                                return Err("BEYOND imported native Frames but did not retain the Cue caption".into());
                             }
                         }
                         std::thread::sleep(std::time::Duration::from_millis(100));
