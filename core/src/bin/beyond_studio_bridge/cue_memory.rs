@@ -177,6 +177,16 @@ pub struct NativeZoneMeshGrid {
     pub points: Vec<NativeMeshPoint>,
 }
 
+/// Batch edits for one BEYOND original Free-form Mesh line or row.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeMeshEdit {
+    pub col: u32,
+    pub row: u32,
+    pub x: f32,
+    pub y: f32,
+}
+
 /// Live BEYOND 5.5 TlxPlayer (not Timeline) positions read directly from the
 /// running native player instances. Page and slot are one-based.
 #[derive(Debug, Clone, Serialize)]
@@ -214,6 +224,14 @@ pub fn set_native_zone_mesh_node(_zone: u32, _col: u32, _row: u32,
 
 
 #[cfg(not(windows))]
+pub fn set_native_zone_mesh_nodes(
+    _zone: u32,
+    _edits: Vec<NativeMeshEdit>,
+) -> Result<NativeZoneMeshGrid, String> {
+    Err("Original BEYOND Mesh editing requires Windows".into())
+}
+
+#[cfg(not(windows))]
 pub fn read_native_raw_cue(_page: u32, _slot: u32) -> Result<NativeRawCue, String> {
     Err("Native Cue memory reader requires the Windows BEYOND process".into())
 }
@@ -245,7 +263,7 @@ mod windows {
     use super::{
         decode_pangolin_0x65, encode_pangolin_0x65, NativePointEdit, NativePointXY,
         NativeRawCue, NativeRawFrame, NativeZoneMeshGrid, NativeMeshPoint,
-        NativeCuePlayhead,
+        NativeMeshEdit, NativeCuePlayhead,
     };
     use std::{
         ffi::{c_void, OsString},
@@ -814,9 +832,26 @@ mod windows {
     /// native array back. The existing PangoScript SetZoneMeshPointPos command
     /// ACKs without changing FGeo on BEYOND 5.5 Build 2030.
     pub fn set_native_zone_mesh_node(
-        zone: u32, col: u32, row: u32, x: f32, y: f32,
+        zone: u32,
+        col: u32,
+        row: u32,
+        x: f32,
+        y: f32,
     ) -> Result<NativeZoneMeshGrid, String> {
-        if !x.is_finite() || !y.is_finite() {
+        set_native_zone_mesh_nodes(zone, vec![NativeMeshEdit { col, row, x, y }])
+    }
+
+    pub fn set_native_zone_mesh_nodes(
+        zone: u32,
+        edits: Vec<NativeMeshEdit>,
+    ) -> Result<NativeZoneMeshGrid, String> {
+        if edits.is_empty() {
+            return read_native_zone_mesh(zone);
+        }
+        if edits
+            .iter()
+            .any(|edit| !edit.x.is_finite() || !edit.y.is_finite())
+        {
             return Err("Native Mesh point coordinates must be finite".into());
         }
         let pid = beyond_pid()?;
@@ -826,8 +861,8 @@ mod windows {
         }
         let process = Process(handle);
         let root = native_zone_list(&process, pid)?;
-        let count = valid_zone_list(&process, root)
-            .ok_or("BEYOND active ZoneList changed during edit")?;
+        let count =
+            valid_zone_list(&process, root).ok_or("BEYOND active ZoneList changed during edit")?;
         if zone == 0 || zone > count {
             return Err("Native Mesh Zone index outside active ZoneList".into());
         }
@@ -838,38 +873,40 @@ mod windows {
         if u64_at(&process, zone_obj) != Some(ZONE_VMT) {
             return Err("Original BEYOND Zone changed during Mesh edit".into());
         }
-        let mesh = u64_at(&process, zone_obj + 0x10c)
-            .ok_or("Original Mesh object missing")? as usize;
+        let mesh =
+            u64_at(&process, zone_obj + 0x10c).ok_or("Original Mesh object missing")? as usize;
         if u64_at(&process, mesh) != Some(MESH_VMT) {
             return Err("Original Free-form Mesh class changed".into());
         }
-        let cols = u32_at(&process, mesh + 0xd7)
-            .ok_or("Original Mesh width missing")?;
-        let rows = u32_at(&process, mesh + 0xdb)
-            .ok_or("Original Mesh height missing")?;
-        if !(2..=65).contains(&cols) || !(2..=65).contains(&rows)
-            || col >= cols || row >= rows
+        let cols = u32_at(&process, mesh + 0xd7).ok_or("Original Mesh width missing")?;
+        let rows = u32_at(&process, mesh + 0xdb).ok_or("Original Mesh height missing")?;
+        if !(2..=65).contains(&cols)
+            || !(2..=65).contains(&rows)
+            || edits
+                .iter()
+                .any(|edit| edit.col >= cols || edit.row >= rows)
         {
             return Err("Original Mesh point index outside native grid".into());
         }
-        let ptr = u64_at(&process, mesh + 0x84e8)
-            .ok_or("Original Mesh point array missing")? as usize;
+        let ptr =
+            u64_at(&process, mesh + 0x84e8).ok_or("Original Mesh point array missing")? as usize;
         let len = u64_at(&process, ptr.saturating_sub(8))
             .ok_or("Original Delphi Mesh point count missing")? as usize;
-        let index = row as usize * cols as usize + col as usize;
-        if ptr < 0x10000 || len < cols as usize * rows as usize
-            || index >= len
-        {
+        if ptr < 0x10000 || len < cols as usize * rows as usize {
             return Err("Original Mesh point array changed during edit".into());
         }
-        let address = ptr + index * 8;
-        let mut bytes = [0u8; 8];
-        bytes[..4].copy_from_slice(&x.to_le_bytes());
-        bytes[4..].copy_from_slice(&y.to_le_bytes());
-        write(&process, address, &bytes)?;
-        let actual = read(&process, address, 8);
-        if actual != bytes {
-            return Err("BEYOND original Mesh node did not retain the write".into());
+        // A whole dragged mesh line is a single native write transaction:
+        // resolve the FGeo array once, then verify each node in place.
+        for edit in edits {
+            let index = edit.row as usize * cols as usize + edit.col as usize;
+            let address = ptr + index * 8;
+            let mut bytes = [0u8; 8];
+            bytes[..4].copy_from_slice(&edit.x.to_le_bytes());
+            bytes[4..].copy_from_slice(&edit.y.to_le_bytes());
+            write(&process, address, &bytes)?;
+            if read(&process, address, 8) != bytes {
+                return Err("BEYOND original Mesh node did not retain the write".into());
+            }
         }
         drop(process);
         read_native_zone_mesh(zone)
@@ -1235,6 +1272,6 @@ mod windows {
 #[cfg(windows)]
 pub use windows::{
     delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
-    read_native_zone_mesh, set_native_zone_mesh_node,
+    read_native_zone_mesh, set_native_zone_mesh_node, set_native_zone_mesh_nodes,
     save_native_workspace, native_zones_file_path, set_native_cue_point, read_native_cue_playheads,
 };

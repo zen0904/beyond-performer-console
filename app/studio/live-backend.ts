@@ -1148,6 +1148,14 @@ export class LiveBackend implements Backend {
         await this.readNativeCalibration(cmd.zone);
         return;
       }
+      case "setZoneMeshNodes": {
+        const packet = await this.request("setNativeZoneMeshNodes", {
+          zone: cmd.zone, edits: cmd.edits,
+        }, "nativeZoneMesh");
+        this.applyNativeMeshNodes(cmd.zone, packet);
+        await this.readNativeCalibration(cmd.zone);
+        return;
+      }
       case "setZoneMeshCorner": {
         // The original Free-form Mesh protocol supports sparse corner edits;
         // BEYOND may recalculate interior nodes, so refresh the whole grid.

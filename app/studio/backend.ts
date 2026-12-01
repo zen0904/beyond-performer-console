@@ -53,6 +53,7 @@ export type Command =
       field: "ax" | "ay" | "bx" | "by" | "cx" | "cy" | "dx" | "dy";
       value: number }
   | { t: "setZoneMeshNode"; zone: number; col: number; row: number; x: number; y: number }
+  | { t: "setZoneMeshNodes"; zone: number; edits: { col: number; row: number; x: number; y: number }[] }
   | { t: "setZoneMeshGridSize"; zone: number; size: 2 | 3 | 5 | 9 }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
@@ -174,6 +175,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
   switch (c.t) {
     case "queryNativeFxNames":
     case "previewFxFrame":
+    case "setZoneMeshNodes":
     case "previewNativeCueFrame":
     case "saveNativeWorkspace":
     case "loadNativeCuePoints":

@@ -4,7 +4,7 @@ import type { Backend, Command, Feature } from "./backend";
 import {
   cueKey, gridMesh, hasLiveOffset, attrFamily, NATIVE_UGC_FIELDS,
   type Cue, type FxCategory, type Laser, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
-  type NativeCueVectorFrame, type StudioState, type Vec2, type ZoneGeometry,
+  type NativeCueVectorFrame, type NativeUgcField, type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
 import { Btn, CapBadge, Encoder, Fader, Tabs, XYPad } from "./controls";
 
@@ -961,7 +961,10 @@ function NativeMeshEditor({ mesh, zone, send }: {
     <div className="native-mesh-canvas">
       <NativeMeshPreview mesh={mesh} large selected={idx}
         onSelect={setSelection} onPoint={write}
-        onPoints={(changes) => changes.forEach(({ index, point }) => write(index, point))} />
+        onPoints={(changes) => send({ t: "setZoneMeshNodes", zone, edits: changes.map(({ index, point }) => ({
+          col: index % mesh.cols, row: Math.floor(index / mesh.cols),
+          x: point.x, y: point.y,
+        })) })} />
     </div>
     <div className="mesh-ctrls">
       <div className="tool-title">
@@ -995,15 +998,119 @@ function NativeMeshEditor({ mesh, zone, send }: {
   </div>;
 }
 
+// Native UGC calibration has percent-style BEYOND values, NOT the old
+// normalized Studio 0..1 geometry. Keep the original backend as the source
+// of truth and commit one native write on finger release.
+const UGC_BANKS: { label: string; fields: NativeUgcField[] }[] = [
+  { label: "Size / Position", fields: ["SizeX", "SizeY", "PositionX", "PositionY", "RotationZ"] },
+  { label: "Linearity / Symmetry", fields: ["LinearityX", "LinearityY", "SymmetryX", "SymmetryY", "SymmetryOffsetX", "SymmetryOffsetY"] },
+  { label: "Keystone / Pin", fields: ["KeystoneX", "KeystoneY", "PincussionX", "PincussionY", "PincussionOffsetX", "PincussionOffsetY"] },
+  { label: "Bow / Shear", fields: ["BowX", "BowY", "BowOffsetX", "BowOffsetY", "ShearX", "ShearY"] },
+];
+
+function NativeUgcControl({ field, value, send }: {
+  field: NativeUgcField; value: number;
+  send: (value: number) => void;
+}) {
+  const ref = useRef<{ pointerId: number; origin: number; x: number } | null>(null);
+  const [draft, setDraft] = useState<number | null>(null);
+  const draftRef = useRef<number | null>(null);
+  const shown = draft ?? value;
+  const step = field.startsWith("Size") || field.startsWith("Position") ? 1 : .25;
+  const commit = (n: number) => {
+    draftRef.current = null;
+    setDraft(null);
+    if (Number.isFinite(n) && Math.abs(n - value) > .00001) send(n);
+  };
+  return <div className="native-ugc-control">
+    <div className="native-ugc-label">{field.replace(/([a-z])([A-Z])/g,"$1 $2")}</div>
+    <div className="native-ugc-actions">
+      <button type="button" onClick={() => commit(value - step)}>−</button>
+      <div className="native-ugc-drag"
+        onPointerDown={e => {
+          if (e.pointerType === "mouse" && e.button !== 0) return;
+          e.preventDefault();
+          ref.current = { pointerId: e.pointerId, origin: value, x: e.clientX };
+          e.currentTarget.setPointerCapture(e.pointerId);
+          draftRef.current = value;
+          setDraft(value);
+        }}
+        onPointerMove={e => {
+          const active = ref.current;
+          if (active?.pointerId !== e.pointerId) return;
+          const precision = e.shiftKey ? .1 : 1;
+          const next = Math.round((active.origin + (e.clientX - active.x) * step * .3 * precision) * 1000) / 1000;
+          draftRef.current = next;
+          setDraft(next);
+        }}
+        onPointerUp={e => {
+          if (ref.current?.pointerId !== e.pointerId) return;
+          ref.current = null;
+          commit(draftRef.current ?? value);
+        }}
+        onPointerCancel={() => { ref.current = null; draftRef.current = null; setDraft(null); }}
+        title="拖曳調整，放手後寫入 BEYOND 原生 UGC">
+        {shown.toFixed(2)}
+      </div>
+      <button type="button" onClick={() => commit(value + step)}>+</button>
+    </div>
+    <input type="number" step="any" key={field + ":" + value.toFixed(5)}
+      defaultValue={value.toFixed(3)}
+      onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+      onBlur={e => {
+        const number = e.currentTarget.valueAsNumber;
+        if (Number.isFinite(number)) commit(number);
+      }} aria-label={field + " 原生數值輸入"} />
+  </div>;
+}
+
+function NativeUgcEditor({ z, send, showAdvanced, toggleAdvanced }: {
+  z: StudioState["zones"][number]; send: (c: Command) => void;
+  showAdvanced: boolean; toggleAdvanced: () => void;
+}) {
+  const [bank, setBank] = useState(0);
+  const selected = UGC_BANKS[bank];
+  return <div className="native-ugc-editor">
+    <div className="native-ugc-heading">
+      <b>BEYOND 原生幾何校正 · Zone {z.id}</b>
+      <div className="seg">
+        <Btn onClick={() => send({ t: "queryZoneUgc", zone: z.id })}>重讀原廠</Btn>
+        <Btn on={showAdvanced} onClick={toggleAdvanced}>{showAdvanced ? "收合詳細" : "詳細設定"}</Btn>
+      </div>
+    </div>
+    {z.nativeMeshGrid
+      ? <div className="native-ugc-mesh"><NativeMeshPreview mesh={z.nativeMeshGrid} /></div>
+      : <div className="native-ugc-mesh muted">讀取 BEYOND 原生 Mesh...</div>}
+    <div className="native-ugc-right">
+      <div className="native-ugc-banks">
+        {UGC_BANKS.map((group, i) =>
+          <Btn key={group.label} on={bank === i} onClick={() => setBank(i)}>{group.label}</Btn>)}
+      </div>
+      {z.nativeUgc ? <div className="native-ugc-values">
+        {selected.fields.map(field => {
+          const val = z.nativeUgc?.[field];
+          return typeof val === "number"
+            ? <NativeUgcControl key={z.id + ":" + field} field={field} value={val}
+                send={(value) => send({ t: "setZoneUgc", zone: z.id, field, value })}/>
+            : <span key={field} className="muted">{field}：等候原生值</span>;
+        })}
+      </div> : <div className="muted">尚未收到 BEYOND UGC 原生回覆</div>}
+      <span className="muted">數值為原廠 UGC 校正，不是 Zone Live Offset。點線圖是原始 Mesh 節點，非最終光學輸出。</span>
+    </div>
+  </div>;
+}
+
 export function ZonePage({ s, send, be }: P) {
   const [zid, setZid] = useState(1);
   const [tab, setTab] = useState<"geometry" | "mesh">("geometry");
   const [gbank, setGbank] = useState(0);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   // Show original Mesh nodes automatically on zone selection instead of
   // requiring a separate read click before the native preview is usable.
   useEffect(() => {
     if (be.name === "Windows / BEYOND native" && s.connected) {
       be.send({ t: "queryZoneMeshNodes", zone: zid });
+      be.send({ t: "queryZoneUgc", zone: zid });
     }
   }, [be, zid, s.connected]);
   const z = s.zones.find((x) => x.id === zid)!;
@@ -1064,7 +1171,7 @@ export function ZonePage({ s, send, be }: P) {
           </div>
         )}
         <div className="routing-edit">
-          <span className="re-label">Played by</span>
+          <span className="re-label">{be.name === "Windows / BEYOND native" ? "Studio Laser Mapping" : "Played by"}</span>
           {s.lasers.map((l) => (
             <Btn key={l.id} on={l.zoneIds.includes(zid)}
               onClick={() => send({ t: "setLaserZones", laser: l.id, zoneIds: l.zoneIds.includes(zid) ? l.zoneIds.filter((x) => x !== zid) : [...l.zoneIds, zid] })}>
@@ -1074,7 +1181,10 @@ export function ZonePage({ s, send, be }: P) {
           {!users.length && <span className="tag">No laser uses this zone</span>}
           {projs.some((p) => !p.online) && <span className="tag warn-tag">Some output projectors are offline</span>}
         </div>
-        {be.name === "Windows / BEYOND native" && <div className="panel">
+        {be.name === "Windows / BEYOND native" && tab === "geometry" &&
+          <NativeUgcEditor z={z} send={send} showAdvanced={showAdvanced}
+            toggleAdvanced={() => setShowAdvanced(v => !v)} />}
+        {be.name === "Windows / BEYOND native" && showAdvanced && <div className="panel">
           <div className="tool-title">BEYOND native Geometric Correction</div>
           <Btn onClick={() => send({ t: "queryZoneGeometry", zone: zid })}>Read native correction</Btn>
           <Btn onClick={() => send({ t: "queryZoneUgc", zone: zid })}>Read native UGC + Mesh</Btn>
@@ -1153,7 +1263,7 @@ export function ZonePage({ s, send, be }: P) {
             <div className="muted">Selected correction: {z.nativeGeometry.correctionType}</div>
           </>}
         </div>}
-        {be.name === "Windows / BEYOND native" && <div className="panel">
+        {be.name === "Windows / BEYOND native" && showAdvanced && <div className="panel">
           <div className="tool-title">BEYOND native Beam Attenuation Map</div>
           <Btn onClick={() => send({ t: "queryZoneBam", zone: zid })}>Read native BAM</Btn>
           {z.nativeBam && <>
@@ -1163,13 +1273,13 @@ export function ZonePage({ s, send, be }: P) {
               ? "BAM after geometric correction" : "Geometric correction after BAM"}</div>
           </>}
         </div>}
-        {z.nativeReadback && <div className="panel">
+        {z.nativeReadback && (be.name !== "Windows / BEYOND native" || showAdvanced) && <div className="panel">
           <div className="tool-title">BEYOND Zone Object Tree · readback</div>
           <div className="muted">Size X / Y: {z.nativeReadback.sizeX ?? "—"} / {z.nativeReadback.sizeY ?? "—"}</div>
           <div className="muted">Position X / Y: {z.nativeReadback.positionX ?? "—"} / {z.nativeReadback.positionY ?? "—"}</div>
           <div className="muted">Brightness: {z.nativeReadback.brightness ?? "—"}</div>
         </div>}
-        {tab === "geometry" ? (
+        {tab === "geometry" && be.name !== "Windows / BEYOND native" ? (
           <div className="zone-geo">
             <svg viewBox="-1.6 -1.3 3.2 2.6" className="zone-preview">
               <rect x="-1" y="-1" width="2" height="2" className="frame-bounds" />
@@ -1193,7 +1303,8 @@ export function ZonePage({ s, send, be }: P) {
               </div>
             </div>
           </div>
-        ) : <MeshEditor key={zid} s={s} send={send} be={be} zone={zid} />}
+        ) : tab === "mesh" && be.name !== "Windows / BEYOND native"
+          ? <MeshEditor key={zid} s={s} send={send} be={be} zone={zid} /> : null}
         </>}
       </div>
     </div>
@@ -1297,7 +1408,9 @@ export function ProjectorPage({ s, send, be }: P) {
             : <CapBadge cap={cap(be, "projector")} />}
         </div>
         <div className="seg">
-          <Btn on={p.enabled} onClick={() => set({ enabled: !p.enabled })}>{p.enabled ? "Enabled" : "Disabled"}</Btn>
+          {be.name === "Windows / BEYOND native"
+            ? <span className="muted">原廠輸出狀態：{p.online ? "已連線" : "硬體未連線"} · Projector Enable 尚未有原生控制</span>
+            : <Btn on={p.enabled} onClick={() => set({ enabled: !p.enabled })}>{p.enabled ? "Enabled" : "Disabled"}</Btn>}
           <Btn on={p.swapXY} onClick={() => set({ swapXY: !p.swapXY })}>Swap XY</Btn>
           <Btn on={p.invX} onClick={() => set({ invX: !p.invX })}>Invert X</Btn>
           <Btn on={p.invY} onClick={() => set({ invY: !p.invY })}>Invert Y</Btn>

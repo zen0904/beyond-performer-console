@@ -182,6 +182,11 @@ enum ClientPacket {
         x: f32,
         y: f32,
     },
+    SetNativeZoneMeshNodes {
+        request_id: String,
+        zone: u32,
+        edits: Vec<cue_memory::NativeMeshEdit>,
+    },
     SetNativeZoneMeshGridSize {
         request_id: String,
         zone: u32,
@@ -2147,6 +2152,21 @@ fn handle_packet(
             Ok(mesh) => Some(ServerPacket::NativeZoneMesh {
                 protocol: PROTOCOL, request_id, zone,
                 cols: mesh.cols, rows: mesh.rows, points: mesh.points,
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
+        ClientPacket::SetNativeZoneMeshNodes {
+            request_id,
+            zone,
+            edits,
+        } => match cue_memory::set_native_zone_mesh_nodes(zone, edits) {
+            Ok(mesh) => Some(ServerPacket::NativeZoneMesh {
+                protocol: PROTOCOL,
+                request_id,
+                zone,
+                cols: mesh.cols,
+                rows: mesh.rows,
+                points: mesh.points,
             }),
             Err(e) => Some(error_packet(Some(request_id), e)),
         },

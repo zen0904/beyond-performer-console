@@ -583,3 +583,42 @@ button.st.out.on{box-shadow:none}
 .studio.touch .safety>.bam .bam-tools>.tool-title{width:100%}
 .studio.touch .safety>.bam .bam-tools>.btn{height:28px}
 .studio.touch .safety>.bam .bam-tools>.muted{font-size:.75em}
+
+
+/* BEYOND's real UGC calibration; compact controls instead of an entire
+   vertically scrolling page full of mismatched Studio 0..1 geometry. */
+.zone-main:has(.native-ugc-editor){overflow:hidden}
+.zone-main:has(.native-ugc-editor):has(>.panel){overflow:auto}
+.native-ugc-editor{display:grid;grid-template-columns:minmax(0,.9fr) minmax(320px,1.1fr);
+ grid-template-rows:auto minmax(0,1fr);gap:7px;flex:1;min-height:0;overflow:hidden}
+.native-ugc-heading{grid-column:1/-1;display:flex;justify-content:space-between;
+ align-items:center;min-height:28px;gap:8px}
+.native-ugc-heading>b{font-size:.96em}
+.native-ugc-heading .btn{height:28px}
+.native-ugc-mesh{grid-column:1;grid-row:2;min-height:0;min-width:0;overflow:hidden;
+ display:flex;align-items:center;justify-content:center}
+.native-ugc-mesh>.native-mesh-svg{height:100%;max-height:100%;max-width:100%;aspect-ratio:1;flex:none}
+.native-ugc-right{grid-column:2;grid-row:2;min-height:0;min-width:0;
+ display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.native-ugc-banks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;flex-shrink:0}
+.native-ugc-banks .btn{height:29px;min-width:0;padding:2px 3px;white-space:normal;font-size:.78em}
+.native-ugc-values{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:5px;align-content:start;min-height:0;flex:1}
+.native-ugc-control{background:var(--panel2);border:1px solid var(--line2);
+ display:flex;flex-direction:column;gap:2px;padding:4px;min-width:0;min-height:0}
+.native-ugc-label{font-size:.77em;color:var(--dim);overflow:hidden;
+ text-overflow:ellipsis;white-space:nowrap}
+.native-ugc-actions{display:grid;grid-template-columns:26px minmax(0,1fr) 26px;
+ gap:3px;align-items:stretch;height:29px}
+.native-ugc-actions>button{background:var(--raise);font-size:1.15em}
+.native-ugc-drag{display:grid;place-items:center;background:#111927;
+ border:1px solid var(--blue-line);font-size:.96em;touch-action:none;cursor:ew-resize}
+.native-ugc-control>input{display:block;width:100%;height:26px;min-height:0;
+ margin:0;padding:2px 6px;background:var(--bg);border:1px solid var(--line2);
+ color:var(--txt);font:inherit;font-size:.84em;touch-action:manipulation;user-select:text}
+.native-ugc-right>.muted{font-size:.74em;line-height:1.2;flex-shrink:0}
+@media(max-width:950px){
+ .native-ugc-editor{grid-template-columns:minmax(0,.75fr) minmax(285px,1.25fr)}
+ .native-ugc-values{gap:3px}
+ .native-ugc-control{padding:3px}
+}
