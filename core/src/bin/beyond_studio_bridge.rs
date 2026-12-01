@@ -1836,7 +1836,16 @@ fn handle_packet(
             }
         }
         ClientPacket::SaveNativeWorkspace { request_id } => {
-            match cue_memory::save_native_workspace() {
+            #[cfg(windows)]
+            let result = cue_memory::native_zones_file_path()
+                .and_then(|file| zone_ui::save_native_zone_file(&file, || {
+                    backend.lock().unwrap().open_projection_zones_dialog()
+                        .map_err(|e| format!("{e:?}"))
+                }))
+                .and_then(|_| cue_memory::save_native_workspace());
+            #[cfg(not(windows))]
+            let result = cue_memory::save_native_workspace();
+            match result {
                 Ok((path, byte_length)) => Some(ServerPacket::NativeWorkspaceSaved {
                     protocol: PROTOCOL,
                     request_id,

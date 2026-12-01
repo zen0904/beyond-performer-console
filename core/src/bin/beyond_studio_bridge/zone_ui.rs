@@ -1,5 +1,5 @@
 use serde_json::Value;
-use std::{path::PathBuf, process::Command, thread, time::Duration};
+use std::{fs, path::{Path, PathBuf}, process::Command, thread, time::{Duration, Instant}};
 
 fn agent(args: &[&str]) -> Result<Value, String> {
     let appdata = std::env::var_os("APPDATA").ok_or("APPDATA is not set")?;
@@ -192,8 +192,118 @@ where F: FnOnce() -> Result<(), String>,
 fn find_dialog() -> Result<Option<String>, String> {
     let data = agent(&["list-windows"])?;
     Ok(data.as_array().and_then(|windows| windows.iter()
-        .find(|w| w["title"] == "Projection zones" && w["app_name"] == "BEYOND.exe")
+        .find(|w| w["title"].as_str().is_some_and(|name| name.starts_with("Projection zones"))
+            && w["app_name"] == "BEYOND.exe")
         .and_then(|w| w["id"].as_str()).map(str::to_owned)))
+}
+
+// Save the original BEYOND Projection Zones file, which owns Mesh geometry.
+// The separate Workspace Save command does not persist these .bzones settings.
+pub fn save_native_zone_file<F>(file: &Path, open_dialog: F) -> Result<(), String>
+where F: FnOnce() -> Result<(), String>,
+{
+    let before = fs::metadata(file)
+        .map_err(|e| format!("Cannot access BEYOND Zone file: {e}"))?;
+    let mut window = find_dialog()?;
+    if window.is_none() {
+        let _ = open_dialog();
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    if window.is_none() {
+        open_projection_zones_ui()?;
+        window = find_dialog()?;
+    }
+    let window = window.ok_or("BEYOND Projection zones window unavailable")?;
+    let windows = agent(&["list-windows"])?;
+    let zone_window = windows.as_array().and_then(|v| v.iter()
+        .find(|w| w["id"] == window))
+        .ok_or("Projection zones window bounds unavailable")?;
+    let x = zone_window["bounds"]["x"].as_f64()
+        .ok_or("Projection zones X unavailable")?;
+    let y = zone_window["bounds"]["y"].as_f64()
+        .ok_or("Projection zones Y unavailable")?;
+    agent(&["focus-window", "--window-id", &window, "--headed"])?;
+    let xy = format!("{},{}", x.round() as i32 + 48, y.round() as i32 + 80);
+    agent(&["--headed", "mouse-click", "--xy", &xy])?;
+    let tree = full_snapshot(&window)?;
+    fn native_menu_ref(node: &Value, id: &str) -> Option<String> {
+        if node["role"] == "menuitem" && node["native_id"]["value"] == id {
+            return node["ref_id"].as_str().map(str::to_owned);
+        }
+        node["children"].as_array()?.iter().find_map(|n| native_menu_ref(n, id))
+    }
+    let save = native_menu_ref(&tree, "3471")
+        .ok_or("BEYOND Projection zones File > Save unavailable")?;
+    click(&save)?;
+    let mut dialog = None;
+    for _ in 0..15 {
+        let all = agent(&["list-windows"])?;
+        dialog = all.as_array().and_then(|v| v.iter().find(|w| {
+            w["app_name"] == "BEYOND.exe" &&
+                matches!(w["title"].as_str(), Some("另存新檔" | "Save As"))
+        })).and_then(|w| w["id"].as_str()).map(str::to_owned);
+        if dialog.is_some() { break; }
+        thread::sleep(Duration::from_millis(130));
+    }
+    let dialog = dialog.ok_or("BEYOND native Zone Save dialog unavailable")?;
+    let tree = full_snapshot(&dialog)?;
+    fn text_field(node: &Value, name: &str) -> Option<String> {
+        if node["role"] == "textfield" && node["name"].as_str() == Some(name) {
+            return node["ref_id"].as_str().map(str::to_owned);
+        }
+        node["children"].as_array()?.iter().find_map(|n| text_field(n, name))
+    }
+    let file_field = text_field(&tree, "檔案名稱:")
+        .or_else(|| text_field(&tree, "File name:"))
+        .ok_or("Zone file name input unavailable")?;
+    let full_path = file.to_string_lossy().into_owned();
+    agent(&["set-value", &file_field, &full_path])?;
+    let button = named_ref(&tree, "存檔(S)")
+        .or_else(|| named_ref(&tree, "Save"))
+        .ok_or("Zone file Save button unavailable")?;
+    click(&button)?;
+    // A same-name overwrite may trigger the Windows confirmation dialog.
+    for _ in 0..10 {
+        let all = agent(&["list-windows"])?;
+        if let Some(confirm) = all.as_array().and_then(|v| v.iter().find(|w| {
+            matches!(w["title"].as_str(), Some("確認另存新檔" | "Confirm Save As"))
+        })) {
+            if let Some(id) = confirm["id"].as_str() {
+                let tree = full_snapshot(id)?;
+                if let Some(yes) = named_ref(&tree, "是(Y)")
+                    .or_else(|| named_ref(&tree, "Yes")) {
+                    click(&yes)?;
+                }
+            }
+            break;
+        }
+        if !all.as_array().is_some_and(|v| v.iter().any(|w| w["id"] == dialog)) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(12) {
+        if let Ok(meta) = fs::metadata(file) {
+            if meta.len() > 0 && (meta.len() != before.len() ||
+                meta.modified().ok() > before.modified().ok()) {
+                let zones = find_dialog()?;
+                if let Some(zones) = zones {
+                    let tree = snapshot(&zones)?;
+                    let ok = named_ref(&tree, "OK")
+                        .ok_or("BEYOND Projection zones OK not found")?;
+                    click(&ok)?;
+                }
+                return Ok(());
+            }
+        }
+        thread::sleep(Duration::from_millis(240));
+    }
+    Err("BEYOND Projection zones file was not saved to disk".into())
 }
 
 fn snapshot(window: &str) -> Result<Value, String> {

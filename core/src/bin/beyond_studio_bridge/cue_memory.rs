@@ -248,8 +248,9 @@ mod windows {
         NativeCuePlayhead,
     };
     use std::{
-        ffi::c_void,
+        ffi::{c_void, OsString},
         fs,
+        os::windows::ffi::OsStringExt,
         mem,
         path::PathBuf,
         process::Command,
@@ -289,6 +290,7 @@ mod windows {
         fn Process32FirstW(handle: *mut c_void, entry: *mut ProcessEntry) -> i32;
         fn Process32NextW(handle: *mut c_void, entry: *mut ProcessEntry) -> i32;
         fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(process: *mut c_void, flags: u32, path: *mut u16, size: *mut u32) -> i32;
         fn CloseHandle(handle: *mut c_void) -> i32;
         fn VirtualQueryEx(
             process: *mut c_void,
@@ -894,6 +896,27 @@ mod windows {
         Some(haystack[start..end].to_owned())
     }
 
+    // The native Zone configuration is a separate .bzones file, not part of
+    // .BeyondWorkspace. Resolve the installed BEYOND directory from its process.
+    pub fn native_zones_file_path() -> Result<PathBuf, String> {
+        let pid = beyond_pid()?;
+        let handle = unsafe { OpenProcess(0x1000, 0, pid) };
+        if handle.is_null() { return Err("Cannot query BEYOND executable path".into()); }
+        let process = Process(handle);
+        let mut buf = [0u16; 32768];
+        let mut len = buf.len() as u32;
+        if unsafe { QueryFullProcessImageNameW(process.0, 0, buf.as_mut_ptr(), &mut len) } == 0 {
+            return Err("Cannot resolve BEYOND executable path".into());
+        }
+        let exe = PathBuf::from(OsString::from_wide(&buf[..len as usize]));
+        let dir = exe.parent().ok_or("BEYOND executable directory unavailable")?;
+        let zones = dir.join("System").join("BeyondZones.bzones");
+        if !zones.is_file() {
+            return Err(format!("BEYOND native Zone file not found: {}", zones.display()));
+        }
+        Ok(zones)
+    }
+
     pub fn save_native_workspace() -> Result<(String, u64), String> {
         let pid = beyond_pid()?;
         let h = unsafe { OpenProcess(0x0410, 0, pid) };
@@ -1213,5 +1236,5 @@ mod windows {
 pub use windows::{
     delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
     read_native_zone_mesh, set_native_zone_mesh_node,
-    save_native_workspace, set_native_cue_point, read_native_cue_playheads,
+    save_native_workspace, native_zones_file_path, set_native_cue_point, read_native_cue_playheads,
 };
