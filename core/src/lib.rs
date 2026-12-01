@@ -128,6 +128,7 @@ pub enum Command {
     SetCueMode(CueMode),
     SetPage(u32),
     NavigatePage(PageDirection),
+    SetSecondaryPage(u32),
     SetGridClickMode(GridClickMode),
     ResyncBeat(bool),
     SetBpm(f32),
@@ -212,6 +213,7 @@ impl Command {
             | Command::SetCueMode(_)
             | Command::SetPage(_)
             | Command::NavigatePage(_)
+            | Command::SetSecondaryPage(_)
             | Command::SetGridClickMode(_) => Feature::Cues,
             Command::ResyncBeat(_) => Feature::LiveMaster,
             Command::SetBpm(_) | Command::SetLiveControl { .. } | Command::SetPause(_) => {
@@ -329,6 +331,9 @@ impl Backend for MockBackend {
                     PageDirection::Prev => -1.0,
                 }).max(1.0);
                 set("cue/page".into(), next, &mut out);
+            }
+            Command::SetSecondaryPage(page) => {
+                set("cue/secondaryPage".into(), *page as f32, &mut out);
             }
             Command::SetGridClickMode(mode) => {
                 set("grid/mode".into(), match mode {

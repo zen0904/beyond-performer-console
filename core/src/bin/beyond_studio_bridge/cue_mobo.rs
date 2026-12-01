@@ -95,16 +95,12 @@ fn request(
 }
 
 pub fn read_page(page: u32, host: &str) -> Result<LiveCuePage, String> {
-    let lock = MOBO_SESSION.get_or_init(|| Mutex::new(None));
-    let mut session = lock.lock().map_err(|e| e.to_string())?;
-    if session.is_none() {
-        *session = Some(connect_native(host)?);
-    }
-    let result = fetch_page(session.as_mut().unwrap(), page);
-    if result.is_err() {
-        *session = None;
-    }
-    result
+    // A dedicated native socket per requested page prevents obsolete page
+    // fetches from holding MOBO_SESSION's global mutex while the performer
+    // has already pressed Page Up again. Other Cue editor Frame reads keep
+    // their original, independent persistent socket.
+    let mut session = connect_native(host)?;
+    fetch_page(&mut session, page)
 }
 
 /// The BEYOND 5.5 native MoboLaser protocol exposes UGC and the four
@@ -339,8 +335,12 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
                         })
                         .collect::<Vec<_>>();
                     if !requested {
+                        // Live Grid1 renders 48 slots and Layer4's fixed Grid2
+                        // renders 64. Cue metadata may contain 256 slots, but
+                        // thumbnails for hidden slots waste native renderer
+                        // time on every Page Up/Down.
                         for entry in &list {
-                            if entry.empty {
+                            if entry.empty || entry.slot > 64 {
                                 continue;
                             }
                             request(
@@ -392,13 +392,14 @@ fn fetch_page(ws: &mut MoboSocket, page: u32) -> Result<LiveCuePage, String> {
                 ) => {}
             Err(e) => return Err(format!("BEYOND MoboLaser Cue stream: {e}")),
         }
+        // The renderer's actual thumbnails and PageInfo are the only
+        // mandatory page-switch inputs. Grid mode/workspace status/cueplayers
+        // are auxiliary and can be missing on some BEYOND versions, causing
+        // an otherwise complete page to sit here for the full 6s timeout.
         if pages.is_some()
             && cues.is_some()
             && requested
             && images.len() == expected
-            && cue_mode.is_some()
-            && active_workspace_path.is_some()
-            && active_players.is_some()
         {
             break;
         }

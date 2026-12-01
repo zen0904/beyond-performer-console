@@ -71,19 +71,24 @@ function NativeCueArtwork({
     if (!sameCue) received.current = false;
     const element = ref.current;
     if (!element) return;
-    if (!element.getAttribute("src")) {
-      element.src = src;
-      return;
-    }
+    // WebKit can expose onload before the PNG has been decoded; switching
+    // src at that point briefly paints a blank pad. Decode first, then swap
+    // the existing DOM image without ever unmounting the pad.
     const preload = new Image();
     preload.src = src;
+    let cancelled = false;
     const swap = () => {
-      if (identity.current === key && !received.current && element.isConnected)
-        element.src = src;
+      if (!cancelled && identity.current === key
+          && !received.current && element.isConnected) element.src = src;
     };
-    if (preload.complete) swap();
-    else preload.onload = swap;
-    return () => { preload.onload = null; };
+    if (typeof preload.decode === "function") {
+      void preload.decode().then(swap, swap);
+    } else if (preload.complete) {
+      swap();
+    } else {
+      preload.onload = swap;
+    }
+    return () => { cancelled = true; preload.onload = null; };
   }, [page, slot, src]);
   useEffect(() => {
     const handler = (event: Event) => {
@@ -99,8 +104,8 @@ function NativeCueArtwork({
     return () => window.removeEventListener("beyond-native-cue-animation", handler);
   }, [page, slot]);
 
-  return <img className="native-cue-image" ref={ref} alt={name}
-    draggable={false}/>;
+  return <img className="native-cue-image" ref={ref} alt=""
+    aria-label={name} draggable={false}/>;
 }
 
 function Pad({
@@ -634,8 +639,9 @@ export default function Home() {
   const shownPage = layer === 4 ? secondaryPage : cuePage;
   const [nativeCue, setNativeCue] = useState<NativeCuePage | null>(null);
   const cuePageRef = useRef(1);
+  const secondaryPageRef = useRef(1);
+  const secondaryPageTransition = useRef<{ target: number; started: number } | null>(null);
   const pageTransition = useRef<{ target: number; started: number } | null>(null);
-  const prefetchPages = useRef<Set<number>>(new Set());
   const [fixedKeys, setFixedKeys] = useState<NativeCuePage | null>(null);
   const [playingCues, setPlayingCues] = useState<{ page: number; slot: number }[]>([]);
   const cueCache = useRef<Map<number, NativeCuePage>>(new Map());
@@ -682,7 +688,13 @@ export default function Home() {
     };
     const secondaryPageHandler = (event: Event) => {
       const index = (event as CustomEvent<{pageIndex:number}>).detail.pageIndex;
-      setSecondaryPage((current) => current === index + 1 ? current : index + 1);
+      const actual = index + 1;
+      const pending = secondaryPageTransition.current;
+      if (pending && pending.target !== actual
+          && performance.now() - pending.started < 4500) return;
+      secondaryPageTransition.current = null;
+      secondaryPageRef.current = actual;
+      setSecondaryPage((current) => current === actual ? current : actual);
     };
     const secondaryModeHandler = (event: Event) => {
       setSecondaryGridMode((event as CustomEvent<{mode:number}>).detail.mode);
@@ -706,7 +718,7 @@ export default function Home() {
       // Native readback may still report the OLD page after Page Up/Down
       // was accepted. Keep the new page visible until BEYOND catches up.
       if (pending && pending.target !== page
-          && performance.now() - pending.started < 1800) return;
+          && performance.now() - pending.started < 4500) return;
       pageTransition.current = null;
       cuePageRef.current = page;
       window.localStorage.setItem("beyondActivePage", String(page));
@@ -738,12 +750,27 @@ export default function Home() {
 
   useEffect(() => {
     const readFx = () => { queryNativeFxNames(); };
+    const names = new Map<number, string>();
+    let flushTimer: number | null = null;
+    const flush = () => {
+      flushTimer = null;
+      if (!names.size) return;
+      const updates = [...names];
+      names.clear();
+      setFxNames((prev) => {
+        if (updates.every(([i, name]) => prev[i] === name)) return prev;
+        const next = { ...prev };
+        for (const [i, name] of updates) next[i] = name;
+        return next;
+      });
+    };
     const onName = (event: Event) => {
       const { line, cell, name } = (event as CustomEvent<{
         line: number; cell: number; name: string
       }>).detail;
       if (line < 0 || line > 3 || cell < 0 || cell > 15) return;
-      setFxNames((prev) => ({ ...prev, [line * 16 + cell]: name }));
+      names.set(line * 16 + cell, name);
+      if (flushTimer === null) flushTimer = window.setTimeout(flush, 90);
     };
     window.addEventListener("beyond-native-fx-name", onName);
     window.addEventListener("beyond-telemetry-ready", readFx);
@@ -751,6 +778,7 @@ export default function Home() {
     const timer = window.setInterval(readFx, 60000);
     return () => {
       window.clearInterval(timer);
+      if (flushTimer !== null) window.clearTimeout(flushTimer);
       window.removeEventListener("beyond-native-fx-name", onName);
       window.removeEventListener("beyond-telemetry-ready", readFx);
     };
@@ -765,9 +793,8 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    // Retain the last rendered pad images until the destination page is
-    // available. Unmounting all 48 pads during every page read caused a
-    // flash of bare grey buttons on Safari.
+    // Keep the already decoded grid visible until the new page arrives, but
+    // never claim an old page bitmap belongs to the new page.
     setNativeCue((current) => cueCache.current.get(shownPage) ?? current);
     setPreviewSlot(null);
     setPreviewFrame(null);
@@ -775,22 +802,32 @@ export default function Home() {
       const result = (event as CustomEvent<NativeCuePage>).detail;
       cueCache.current.set(result.page, result);
       if (result.page !== shownPage) return;
-      setNativeCue(result);
-      // Prime adjacent pages AFTER the displayed page is ready so the next
-      // Page Up/Down usually has an immediate native thumbnail cache.
-      for (const next of [shownPage + 1, shownPage - 1]) {
-        if (next < 1 || next > result.pageCount
-            || cueCache.current.has(next) || prefetchPages.current.has(next)) continue;
-        prefetchPages.current.add(next);
-        window.setTimeout(() => queryNativeCuePage(next), next > shownPage ? 180 : 450);
+      setNativeCue((current) => {
+        if (current?.page !== result.page) return result;
+        const sameImages = current.thumbnails.length === result.thumbnails.length
+          && current.thumbnails.every((entry, i) =>
+            entry.slot === result.thumbnails[i]?.slot
+            && entry.pngBase64 === result.thumbnails[i]?.pngBase64);
+        const sameNames = current.cues.length === result.cues.length
+          && current.cues.every((cue, i) => cue.slot === result.cues[i]?.slot
+            && cue.name === result.cues[i]?.name && cue.empty === result.cues[i]?.empty);
+        return sameImages && sameNames ? current : result;
+      });
+      // Native cue metadata runs on the same BEYOND page reader as thumbnail
+      // updates. Never queue unattended adjacent-page fetches in front of a
+      // performer-triggered Page Up/Down.
+      // Missing auxiliary cueplayers data must not masquerade as "nothing
+      // playing" and flash the active Cue/preview black during page refresh.
+      // The native cueplayers push stream owns live player state.
+      if (result.activePlayers) {
+        activePlayers.current = result.activePlayers;
+        const players = result.activePlayers;
+        setPlayingCues((current) =>
+          current.length === players.length
+            && current.every((item, i) =>
+              item.page === players[i]?.page && item.slot === players[i]?.slot)
+            ? current : players);
       }
-      activePlayers.current = result.activePlayers;
-      setPlayingCues((current) =>
-        current.length === result.activePlayers.length
-          && current.every((item, i) =>
-            item.page === result.activePlayers[i]?.page
-            && item.slot === result.activePlayers[i]?.slot)
-          ? current : result.activePlayers);
     };
     const onPlayers = (event: Event) => {
       const next = (event as CustomEvent<{ page: number; slot: number }[]>).detail;
@@ -806,7 +843,9 @@ export default function Home() {
     window.addEventListener("beyond-native-cue-players", onPlayers);
     window.addEventListener("beyond-transport-state", tick);
     window.addEventListener("beyond-telemetry-ready", tick);
-    tick();
+    // Cache hits switch immediately. Don't request 64 thumbnails again before
+    // the newly opened native animation stream has even drawn its first frame.
+    if (!cueCache.current.has(shownPage)) tick();
     const timer = window.setInterval(tick, 12000);
     return () => {
       window.clearInterval(timer);
@@ -975,9 +1014,27 @@ export default function Home() {
             nativePagePointers.current.add(pointerId);
             return;
           }
-        } else if (sendNativeCommand("navigatePage", direction)) {
-          nativePagePointers.current.add(pointerId);
-          return;
+        } else if (layer === 4) {
+          // The second workspace uses BEYOND Grid2.PageIndex, not Grid1.
+          // Update its UI on press, not at the next 1500ms telemetry tick.
+          const previous = secondaryPageRef.current;
+          const total = nativeCue?.pageCount || 0;
+          const target = total > 0
+            ? ((previous - 1 + (direction === "next" ? 1 : -1) + total) % total) + 1
+            : Math.max(1, previous + (direction === "next" ? 1 : -1));
+          if (sendNativeCommand("setSecondaryPage", target, (accepted) => {
+            if (!accepted && secondaryPageTransition.current?.target === target) {
+              secondaryPageTransition.current = null;
+              secondaryPageRef.current = previous;
+              setSecondaryPage(previous);
+            }
+          })) {
+            secondaryPageTransition.current = { target, started: performance.now() };
+            secondaryPageRef.current = target;
+            setSecondaryPage(target);
+            nativePagePointers.current.add(pointerId);
+            return;
+          }
         }
       }
       if (nativePagePointers.current.delete(pointerId)) return;
@@ -1123,7 +1180,7 @@ export default function Home() {
             {Array.from({ length: 48 }, (_, i) => (
               <Pad key={i} id={"G1-" + (i+1)} onEvent={onEvent}
                 cue={nativeCue && (layer === 1 || layer === 4) ? {
-                  page: shownPage,
+                  page: nativeCue.page,
                   slot: i + 1,
                   name: cueNames.get(i + 1)?.name ?? "",
                   src: cueImages.get(i + 1),

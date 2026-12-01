@@ -642,6 +642,14 @@ impl Backend for BeyondBackend {
                 PageDirection::Next => "SelectNextPageGrid1",
                 PageDirection::Prev => "SelectPrevPageGrid1",
             })?,
+            // BEYOND's second Workspace Grid is independent of Grid1.
+            // Official PangoScript SetGrid2Page accepts a one-based page.
+            Command::SetSecondaryPage(page) => {
+                if *page == 0 {
+                    return Err(SendError::Transport("Secondary page starts at one".into()));
+                }
+                self.talk_command(&format!("SetGrid2Page {page}"))?;
+            }
             Command::SetGridClickMode(mode) => self.talk_command(match mode {
                 GridClickMode::Toggle => "ClickToggle 1",
                 GridClickMode::Restart => "ClickRestart 1",

@@ -38,9 +38,10 @@ export type NativeCuePage = {
   cueMode?: "single" | "multi";
   cues: { slot: number; name: string; comment?: string; empty: boolean }[];
   thumbnails: { slot: number; pngBase64: string }[];
-  activePlayers: { page: number; slot: number }[];
+  activePlayers?: { page: number; slot: number }[];
 };
-let cueRequest: { page: number; sentAt: number } | null = null;
+let cueRequest: { page: number; sentAt: number; requestId: string } | null = null;
+let cuePageSocket: WebSocket | null = null;
 let frameRequest: { page: number; slot: number; timeMs: number; sentAt: number } | null = null;
 
 let socket: WebSocket | null = null;
@@ -456,7 +457,7 @@ function connectTelemetry() {
     if (telemetryTimer) clearTimeout(telemetryTimer);
     telemetryTimer = null;
     telemetryQueue.length = 0;
-    cueRequest = null;
+    if (!cuePageSocket) cueRequest = null;
     frameRequest = null;
     if (state === "connected" && !telemetryReconnect) {
       telemetryReconnect = setTimeout(() => {
@@ -623,14 +624,51 @@ export function queryNativeFxNames(): boolean {
 }
 
 export function queryNativeCuePage(page: number): boolean {
-  const read = telemetryReady();
-  if (!read || page < 1) return false;
+  if (page < 1) return false;
   if (cueRequest?.page === page && Date.now() - cueRequest.sentAt < 8000) return false;
-  cueRequest = { page, sentAt: Date.now() };
-  read.send(JSON.stringify({
+  const requestId = "performer-cues-" + ++nativeRequestNumber;
+  const payload = JSON.stringify({
     protocol: "beyond-studio/v1", type: "queryNativeCueThumbnails",
-    requestId: "performer-cues-" + ++nativeRequestNumber, page,
-  }));
+    requestId, page,
+  });
+  // The performer page request must not wait behind telemetry FX names,
+  // Object Tree polls, or another page's native Cue thumbnail burst.
+  // Use one replaceable WS to the SAME existing Rust Bridge; changing page
+  // closes the old browser request and immediately starts the new one.
+  if (isNativeBridge() && !isRelayMode() && socket?.readyState === WebSocket.OPEN) {
+    const url = directBridgeUrl();
+    if (url) {
+      let next: WebSocket;
+      try { next = new WebSocket(url); } catch { return false; }
+      const old = cuePageSocket;
+      cuePageSocket = next;
+      cueRequest = { page, sentAt: Date.now(), requestId };
+      old?.close();
+      next.onopen = () => {
+        if (cuePageSocket === next) next.send(payload);
+        else next.close();
+      };
+      next.onmessage = (event) => {
+        if (cuePageSocket !== next) return;
+        const raw = String(event.data);
+        let message: {requestId?: string};
+        try { message = JSON.parse(raw); } catch { return; }
+        if (message.requestId !== requestId) return;
+        handleBridgeMessage(raw, true);
+        next.close();
+      };
+      next.onerror = () => next.close();
+      next.onclose = () => {
+        if (cuePageSocket === next) cuePageSocket = null;
+        if (cueRequest?.requestId === requestId) cueRequest = null;
+      };
+      return true;
+    }
+  }
+  const read = telemetryReady();
+  if (!read) return false;
+  cueRequest = { page, sentAt: Date.now(), requestId };
+  read.send(payload);
   return true;
 }
 // Full-grid native animation has its OWN WebSocket to the existing Rust Bridge.
@@ -878,14 +916,14 @@ function handleBridgeMessage(raw: string, fromTelemetry = false) {
       return;
     }
     if (message.type === "nativeCueThumbnails" && message.requestId?.startsWith("performer-cues-")) {
-      cueRequest = null;
+      if (cueRequest?.requestId === message.requestId) cueRequest = null;
       if (typeof message.page === "number") {
         window.dispatchEvent(new CustomEvent<NativeCuePage>("beyond-native-cue-page", {
           detail: {
             page: message.page, pageCount: message.pageCount ?? 0,
             pages: message.pages ?? [], cueMode: message.cueMode,
             cues: message.cues ?? [],
-            thumbnails: message.thumbnails ?? [], activePlayers: message.activePlayers ?? [],
+            thumbnails: message.thumbnails ?? [], activePlayers: message.activePlayers,
           },
         }));
       }
@@ -908,7 +946,7 @@ function handleBridgeMessage(raw: string, fromTelemetry = false) {
       return;
     }
     if (message.type === "error" && message.requestId?.startsWith("performer-cues-")) {
-      cueRequest = null;
+      if (cueRequest?.requestId === message.requestId) cueRequest = null;
       return;
     }
     if (message.type === "error" && message.requestId?.startsWith("performer-frame-")) {
@@ -1152,6 +1190,8 @@ function connectDirect() {
       for (const done of commandPending.values()) done(false);
       commandPending.clear();
       updateEngineState(false);
+      cuePageSocket?.close();
+      cuePageSocket = null;
       cueRequest = null;
       frameRequest = null;
       if (laserEnabledTimer) clearInterval(laserEnabledTimer);
