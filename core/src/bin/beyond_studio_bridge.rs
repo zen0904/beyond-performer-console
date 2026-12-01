@@ -182,6 +182,11 @@ enum ClientPacket {
         x: f32,
         y: f32,
     },
+    SetNativeZoneMeshGridSize {
+        request_id: String,
+        zone: u32,
+        size: u32,
+    },
     SetNativeZoneProjector {
         request_id: String,
         zone: u32,
@@ -2060,6 +2065,45 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
+        ClientPacket::SetNativeZoneMeshGridSize {
+            request_id, zone, size,
+        } => {
+            let current = cue_memory::read_native_zone_mesh(zone);
+            let result = if current.as_ref().is_ok_and(|m| m.cols == size && m.rows == size) {
+                current
+            } else {
+                #[cfg(windows)]
+                let set = zone_ui::set_native_mesh_grid_size(zone, size, || {
+                    backend.lock().unwrap().open_projection_zones_dialog()
+                        .map_err(|e| format!("{e:?}"))
+                });
+                #[cfg(not(windows))]
+                let set: Result<(), String> =
+                    Err("Original Mesh resize requires Windows BEYOND".into());
+                set.and_then(|_| {
+                    let mut last = "BEYOND did not apply native Mesh resolution".to_string();
+                    for _ in 0..12 {
+                        std::thread::sleep(std::time::Duration::from_millis(150));
+                        match cue_memory::read_native_zone_mesh(zone) {
+                            Ok(mesh) if mesh.cols == size && mesh.rows == size =>
+                                return Ok(mesh),
+                            Ok(mesh) => last = format!(
+                                "BEYOND Mesh remains {}x{}, requested {}x{}",
+                                mesh.cols, mesh.rows, size, size),
+                            Err(e) => last = e,
+                        }
+                    }
+                    Err(last)
+                })
+            };
+            match result {
+                Ok(mesh) => Some(ServerPacket::NativeZoneMesh {
+                    protocol: PROTOCOL, request_id, zone,
+                    cols: mesh.cols, rows: mesh.rows, points: mesh.points,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        },
         ClientPacket::SetNativeZoneMeshNode {
             request_id, zone, col, row, x, y,
         } => match cue_memory::set_native_zone_mesh_node(zone, col, row, x, y) {

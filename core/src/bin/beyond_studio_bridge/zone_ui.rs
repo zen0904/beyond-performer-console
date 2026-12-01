@@ -28,6 +28,16 @@ fn named_ref(node: &Value, name: &str) -> Option<String> {
     node["children"].as_array()?.iter().find_map(|c| named_ref(c, name))
 }
 
+// BEYOND has multiple UI objects called "Geometric correction":
+// the info group is not actionable, only the actual tab supports Select.
+fn named_tab_ref(node: &Value, name: &str) -> Option<String> {
+    if node["role"] == "tab" && node["name"].as_str() == Some(name) {
+        return node["ref_id"].as_str().map(str::to_owned);
+    }
+    node["children"].as_array()?.iter()
+        .find_map(|child| named_tab_ref(child, name))
+}
+
 fn zone_list(node: &Value) -> Option<(String, Vec<bool>)> {
     if node["role"] == "listbox" {
         if let (Some(reference), Some(children)) =
@@ -105,6 +115,78 @@ fn open_projection_zones_ui() -> Result<(), String> {
         if find_dialog()?.is_some() { return Ok(()); }
     }
     Err("BEYOND Projection Zones dialog did not open".into())
+}
+
+/// Change Free-form Mesh resolution using BEYOND's *own* reallocator.
+    /// Directly changing FNodeCountX/Y corrupts Delphi-owned FGeo: only the
+    /// original 1x1 / 3x3 / 5x5 / 9x9 UI presets resize the entire array.
+    /// Their actual FGeo dimensions are 2x2 / 3x3 / 5x5 / 9x9.
+pub fn set_native_mesh_grid_size<F>(
+    zone: u32, size: u32, open_dialog: F
+) -> Result<(), String>
+where F: FnOnce() -> Result<(), String>,
+{
+    if ![2, 3, 5, 9].contains(&size) {
+        return Err("BEYOND original Mesh supports 2x2, 3x3, 5x5 and 9x9".into());
+    }
+    let mut window = find_dialog()?;
+    if window.is_none() {
+        // The existing native Backend command is the primary entry point.
+        // Don't require foreground mouse focus when BEYOND itself can show
+        // the original Projection Zones dialog.
+        let _ = open_dialog();
+        for _ in 0..12 {
+            thread::sleep(Duration::from_millis(200));
+            window = find_dialog()?;
+            if window.is_some() { break; }
+        }
+    }
+    if window.is_none() {
+        open_projection_zones_ui()?;
+        window = find_dialog()?;
+    }
+    let window = window.ok_or("BEYOND Projection zones window unavailable")?;
+    let tree = select_zone(&window, zone)?;
+    let correction = named_tab_ref(&tree, "Geometric correction")
+        .ok_or("BEYOND Geometric correction tab unavailable")?;
+    // The Delphi native tab uses SelectionItemPattern, not InvokePattern.
+    agent(&["select", &correction, "Geometric correction"])?;
+    let data = agent(&["list-windows"])?;
+    let dlg = data.as_array()
+        .and_then(|v| v.iter().find(|x| x["id"].as_str() == Some(&window)))
+        .ok_or("BEYOND Projection zones window bounds unavailable")?;
+    let x = dlg["bounds"]["x"].as_f64().ok_or("Native Zone X unavailable")?;
+    let y = dlg["bounds"]["y"].as_f64().ok_or("Native Zone Y unavailable")?;
+    let click_at = |dx: i32, dy: i32| -> Result<(), String> {
+        let xy = format!("{},{}", x.round() as i32 + dx, y.round() as i32 + dy);
+        agent(&["--headed", "mouse-click", "--xy", &xy])?;
+        Ok(())
+    };
+    // These are the existing Build 2030 Free-form Mesh controls relative
+    // to the Projection Zones window, not a newly created remote GUI.
+    click_at(1488, 302)?;
+    thread::sleep(Duration::from_millis(160));
+    let preset_x = match size { 2 => 882, 3 => 946, 5 => 1010, 9 => 1074, _ => unreachable!() };
+    click_at(preset_x, 364)?;
+    // Shrinking the original grid presents a BEYOND Confirm sheet:
+    // "Would you like to decrease resolution of Mesh?"
+    for _ in 0..9 {
+        thread::sleep(Duration::from_millis(140));
+        let windows = agent(&["list-windows"])?;
+        let confirmation = windows.as_array().and_then(|items| items.iter()
+            .find(|w| w["app_name"] == "BEYOND.exe"
+                && w["title"] == "Confirm"
+                && w["id"].is_string()));
+        if let Some(confirm) = confirmation {
+            let child = confirm["id"].as_str().ok_or("Confirmation ID missing")?;
+            let tree = full_snapshot(child)?;
+            let ok = named_ref(&tree, "OK")
+                .ok_or("BEYOND Mesh resolution confirmation missing OK")?;
+            click(&ok)?;
+            break;
+        }
+    }
+    Ok(())
 }
 
 fn find_dialog() -> Result<Option<String>, String> {
@@ -494,7 +576,7 @@ where F: FnOnce() -> Result<(), String>,
     let window = window.ok_or("Native Projection Zones window unavailable")?;
     let result = (|| {
         let tree = select_zone(&window, zone)?;
-        let tab = named_ref(&tree, "Geometric correction")
+        let tab = named_tab_ref(&tree, "Geometric correction")
             .ok_or("Native Geometric correction tab unavailable")?;
         // On BEYOND's owner-drawn TsTabSheet, UIA Invoke can fail from the
         // Bridge's hidden process. Use the tab's observed live bounds instead

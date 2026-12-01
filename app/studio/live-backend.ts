@@ -1065,6 +1065,14 @@ export class LiveBackend implements Backend {
         this.applyNativeCalibration(cmd.zone, packet);
         return;
       }
+      case "setZoneMeshGridSize": {
+        const packet = await this.request("setNativeZoneMeshGridSize", {
+          zone: cmd.zone, size: cmd.size,
+        }, "nativeZoneMesh");
+        this.applyNativeMeshNodes(cmd.zone, packet);
+        await this.readNativeCalibration(cmd.zone);
+        return;
+      }
       case "setZoneMeshNode": {
         const packet = await this.request("setNativeZoneMeshNode", {
           zone: cmd.zone, col: cmd.col, row: cmd.row, x: cmd.x, y: cmd.y,

@@ -51,6 +51,7 @@ export type Command =
       field: "ax" | "ay" | "bx" | "by" | "cx" | "cy" | "dx" | "dy";
       value: number }
   | { t: "setZoneMeshNode"; zone: number; col: number; row: number; x: number; y: number }
+  | { t: "setZoneMeshGridSize"; zone: number; size: 2 | 3 | 5 | 9 }
   | { t: "queryZoneDistribution"; zone: number }
   | { t: "setZoneDistribution"; zone: number; destination: string; enabled: boolean }
   | { t: "setLaserZones"; laser: number; zoneIds: number[] }
@@ -179,6 +180,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "setZoneUgc":
     case "setZoneMeshCorner":
     case "setZoneMeshNode":
+    case "setZoneMeshGridSize":
     case "setNativeCuePoint":
     case "insertNativeCuePoint":
     case "deleteNativeCuePoint": return s;

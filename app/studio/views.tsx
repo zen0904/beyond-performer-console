@@ -841,6 +841,14 @@ function NativeMeshEditor({ mesh, zone, send }: {
   });
   return <div className="mesh">
     <div className="tool-title">BEYOND Original Free-form Mesh · {mesh.cols} × {mesh.rows}</div>
+    <div className="seg">
+      {([2, 3, 5, 9] as const).map(size =>
+        <Btn key={size} on={mesh.cols === size && mesh.rows === size}
+          onClick={() => send({ t: "setZoneMeshGridSize", zone, size })}>
+          {size}×{size}
+        </Btn>
+      )}
+    </div>
     <NativeMeshPreview mesh={mesh} large selected={idx}
       onSelect={setSelection} onPoint={write} />
     <div className="mesh-ctrls">
