@@ -683,9 +683,22 @@ export function ShapeEditor({ s, send, be }: P) {
 }
 
 /* ───────────── Effects editor (stack) ───────────── */
-const FX_LIB: [string, FxCategory][] = [["Rotate", "geometry"], ["Scale", "geometry"], ["Skew", "geometry"], ["Wave", "animation"], ["Bounce", "animation"], ["Strobe", "animation"], ["Color Cycle", "color"], ["Rainbow", "color"], ["Fade", "color"], ["Clone", "clone"], ["Mirror Clone", "clone"], ["Move X", "position"], ["Move Y", "position"], ["Circle Path", "position"]];
+type FxFamily = "Point" | "Line" | "Color" | "Shape" | "Motion";
+const FX_FAMILIES: FxFamily[] = ["Point", "Line", "Color", "Shape", "Motion"];
+const FX_LIB: [string, FxCategory, FxFamily][] = [
+  ["Point Chase", "animation", "Point"], ["Point Pulse", "animation", "Point"],
+  ["Line Trace", "animation", "Line"], ["Line Dash", "animation", "Line"],
+  ["Wave", "animation", "Line"], ["Strobe", "animation", "Line"],
+  ["Color Gradient", "color", "Color"], ["Color Chase", "color", "Color"],
+  ["Rainbow", "color", "Color"], ["Color Cycle", "color", "Color"], ["Fade", "color", "Color"],
+  ["Rotate", "geometry", "Shape"], ["Scale", "geometry", "Shape"], ["Skew", "geometry", "Shape"],
+  ["Clone", "clone", "Shape"], ["Mirror Clone", "clone", "Shape"],
+  ["Bounce", "animation", "Motion"], ["Move X", "position", "Motion"],
+  ["Move Y", "position", "Motion"], ["Circle Path", "position", "Motion"],
+];
 
 export function FxEditor({ s, send, be }: P) {
+  const [family, setFamily] = useState<FxFamily>("Point");
   const [focus, setFocus] = useState<number>(s.fx[0]?.id ?? 0);
   const fx = s.fx;
   const set = (next: FxNode[]) => send({ t: "setEffect", fx: next });
@@ -695,8 +708,12 @@ export function FxEditor({ s, send, be }: P) {
   return (
     <div className="editor">
       <div className="tool-col">
+        <div className="tool-title">Effect type</div>
+        <div className="fx-families">
+          {FX_FAMILIES.map((group) => <Btn key={group} on={family === group} onClick={() => setFamily(group)}>{group}</Btn>)}
+        </div>
         <div className="tool-title">Add effect</div>
-        {FX_LIB.map(([t, c]) => <Btn key={t} onClick={() => { const id = Math.max(0, ...fx.map((x) => x.id)) + 1; set([...fx, { id, type: t, category: c, enabled: true, amount: 0.5, speed: 0.5, phase: 0, offset: 0, direction: 1, repeat: 1, beatSync: false }]); setFocus(id); }}><span className={`dot cat-${c}`} />{t}</Btn>)}
+        {FX_LIB.filter(([, , group]) => group === family).map(([t, c]) => <Btn key={t} onClick={() => { const id = Math.max(0, ...fx.map((x) => x.id)) + 1; set([...fx, { id, type: t, category: c, enabled: true, amount: 0.5, speed: 0.5, phase: 0, offset: 0, direction: 1, repeat: 1, beatSync: false }]); setFocus(id); }}><span className={`dot cat-${c}`} />{t}</Btn>)}
       </div>
       <div className="editor-main">
         <div className="stage-tools"><div className="tool-title">Chain: Shape → {fx.filter((x) => x.enabled).map((x) => x.type).join(" → ") || "(empty)"}</div><CapBadge cap={cap(be, "fxEditor")} /></div>
@@ -713,7 +730,7 @@ export function FxEditor({ s, send, be }: P) {
           ))}
           <span className="fx-arrow">→</span><div className="fx-node src">OUT</div>
         </div>
-        <div className="fx-preview">
+        <div className="fx-preview" title="Source geometry only; the running Rust FX chain renders through BEYOND SDK">
           <svg viewBox="-1.2 -1.2 2.4 2.4" className="frame-canvas small">
             {s.shapes.map((o) => {
               const clone = fx.find((x) => x.enabled && x.category === "clone");
@@ -725,7 +742,8 @@ export function FxEditor({ s, send, be }: P) {
             })}
           </svg>
         </div>
-        <Btn kind="store" onClick={() => send({ t: "storePreset", kind: "fx", id: Math.max(0, ...s.presets.filter((p) => p.kind === "fx").map((p) => p.id)) + 1, ids: s.selection.length ? s.selection : s.lasers.map((l) => l.id), name: fx.map((x) => x.type).join("+") })}>Store chain to FX pool</Btn>
+        <Btn kind="store" onClick={() => send({ t: "saveWorkspace" })}>Save FX in Studio Show</Btn>
+        <div className="muted">FX Renderer uses BEYOND SDK Image. Studio Show is not a native BEYOND Cue.</div>
       </div>
       <div className="prop-col">
         {f ? <>

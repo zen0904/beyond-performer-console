@@ -25,6 +25,7 @@ export default function Studio() {
   const [s, send, be] = useStudio();
   const [page, setPage] = useState<Page>("program");
   const [flowStep, setFlowStep] = useState<FlowStep>("position");
+  const [effectMode, setEffectMode] = useState<"quick" | "source" | "design">("quick");
   const [layout, setLayout] = useState<"touch" | "desk">("touch");
 
   useEffect(() => {
@@ -84,13 +85,24 @@ export default function Studio() {
           </div>
           <div className={`flow-tool-body step-${flowStep}`}>
             {flowStep === "position" && <PresetPool {...P} fixedKind="position" columns={4} slots={16} />}
-            {flowStep === "effect" && <QuickFxPool {...P} />}
+            {flowStep === "effect" && <>
+              <div className="flow-fx-modes">
+                <button className={effectMode === "quick" ? "on" : ""} onClick={() => setEffectMode("quick")}>QuickFX</button>
+                <button className={effectMode === "source" ? "on" : ""} onClick={() => setEffectMode("source")}>Point / Line</button>
+                <button className={effectMode === "design" ? "on" : ""} onClick={() => setEffectMode("design")}>Build FX</button>
+              </div>
+              {effectMode === "quick" ? <QuickFxPool {...P} />
+                : effectMode === "source" ? <ShapeEditor {...P} /> : <FxEditor {...P} />}
+            </>}
             {flowStep === "adjust" && <AttributeBar {...P} />}
             {flowStep === "cue" && <CueGrid {...P} cols={desk ? 8 : 6} rows={5} />}
           </div>
           <div className="flow-next">
             {flowStep === "position" ? "Pick a Position preset or aim directly on the stage."
-              : flowStep === "effect" ? "Native QuickFX applies to the selected BEYOND zones."
+              : flowStep === "effect" ? (effectMode === "quick"
+                ? "Native BEYOND QuickFX applies to the selected zones."
+                : effectMode === "source" ? "Draw Point, Line and Shape sources for the Rust SDK renderer."
+                : "Point/Line/Color FX runs in Rust through BEYOND SDK Image; it is not yet a native BEYOND Cue.")
               : flowStep === "adjust" ? "Adjust size, color and other live attributes for the selection."
               : be.name === "Windows / BEYOND native"
                 ? "Playback and Cue properties are native. Studio Store is not a BEYOND Cue write."

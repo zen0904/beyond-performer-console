@@ -93,6 +93,88 @@ pub fn apply_fx(
                     }
                 }
             }
+            // Point/Line FX act on the real scan points within each visible
+            // path, never on the blanked travel between paths.
+            "Point Chase" => {
+                if amount > 0.0 {
+                    let head = if direction(node) > 0.0 {
+                        phase
+                    } else {
+                        1.0 - phase
+                    };
+                    let half_width = (0.18 * (1.0 - amount) + 0.018).max(0.018);
+                    map_visible_runs(&mut points, |p, u| {
+                        let position = (u * node.repeat.max(1) as f32).rem_euclid(1.0);
+                        let distance = (position - head).abs();
+                        if distance.min(1.0 - distance) > half_width {
+                            p.color = 0;
+                        }
+                    });
+                }
+            }
+            "Point Pulse" => {
+                map_visible_runs(&mut points, |p, u| {
+                    let value = 0.5
+                        + 0.5
+                            * ((u * node.repeat.max(1) as f32 - phase * direction(node))
+                                * 2.0
+                                * PI)
+                                .sin();
+                    scale_visible_point(p, 1.0 - amount * (1.0 - value));
+                });
+            }
+            "Line Trace" => {
+                if amount > 0.0 {
+                    let head = if direction(node) > 0.0 {
+                        phase
+                    } else {
+                        1.0 - phase
+                    };
+                    map_visible_runs(&mut points, |p, u| {
+                        let visible = if direction(node) > 0.0 {
+                            u <= (1.0 - amount) + amount * head
+                        } else {
+                            u >= amount * head
+                        };
+                        if !visible {
+                            p.color = 0;
+                        }
+                    });
+                }
+            }
+            "Line Dash" => {
+                if amount > 0.0 {
+                    let duty = (1.0 - amount * 0.9).clamp(0.1, 1.0);
+                    map_visible_runs(&mut points, |p, u| {
+                        let cursor = (u * node.repeat.max(1) as f32 - phase * direction(node))
+                            .rem_euclid(1.0);
+                        if cursor > duty {
+                            p.color = 0;
+                        }
+                    });
+                }
+            }
+            "Color Gradient" => {
+                map_visible_runs(&mut points, |p, u| {
+                    if amount > 0.0 {
+                        let shift = (u * direction(node) + phase) * amount;
+                        let (r, g, b) = unpack_color(p.color);
+                        p.color = pack_color(hue_shift(r, g, b, shift));
+                    }
+                });
+            }
+            "Color Chase" => {
+                map_visible_runs(&mut points, |p, u| {
+                    let cursor =
+                        (u * node.repeat.max(1) as f32 - phase * direction(node)).rem_euclid(1.0);
+                    let distance = cursor.min(1.0 - cursor);
+                    let pulse = (1.0 - distance * 5.0).max(0.0);
+                    let original = p.color;
+                    let (r, g, b) = unpack_color(original);
+                    p.color = pack_color(hue_shift(r, g, b, phase * amount));
+                    scale_visible_point(p, (1.0 - amount) + amount * pulse);
+                });
+            }
             "Color Cycle" => {
                 let shift = phase * amount * direction(node);
                 map_visible_color(&mut points, |r, g, b, _| hue_shift(r, g, b, shift));
@@ -209,6 +291,47 @@ fn clone_points(
         }
     }
     Ok(out)
+}
+
+// Each contiguous lit run is a separate laser path. Compute the path bounds
+// before editing it, so a trace/dash can blank points without collapsing the
+// rest of that same path into a new run.
+fn map_visible_runs(points: &mut [SdkImagePoint], mut f: impl FnMut(&mut SdkImagePoint, f32)) {
+    let mut start = 0;
+    while start < points.len() {
+        while start < points.len() && points[start].color == 0 {
+            start += 1;
+        }
+        let mut end = start;
+        while end < points.len() && points[end].color != 0 {
+            end += 1;
+        }
+        if end == start {
+            break;
+        }
+        let denominator = (end - start - 1).max(1) as f32;
+        for (index, p) in points[start..end].iter_mut().enumerate() {
+            f(p, index as f32 / denominator);
+        }
+        start = end;
+    }
+}
+
+fn unpack_color(color: u32) -> (u8, u8, u8) {
+    (color as u8, (color >> 8) as u8, (color >> 16) as u8)
+}
+
+fn pack_color((r, g, b): (u8, u8, u8)) -> u32 {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
+}
+
+fn scale_visible_point(p: &mut SdkImagePoint, gain: f32) {
+    if p.color == 0 {
+        return;
+    }
+    let (r, g, b) = unpack_color(p.color);
+    let c = |v: u8| (v as f32 * gain.clamp(0.0, 1.0)).round() as u8;
+    p.color = pack_color((c(r), c(g), c(b)));
 }
 
 fn map_visible_color(

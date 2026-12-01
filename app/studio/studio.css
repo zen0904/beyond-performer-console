@@ -508,3 +508,23 @@ button.st.out.on{box-shadow:none}
   .flow-select .selbar>.btn.store{display:none}
   .flow-tools{min-height:380px}
 }
+
+
+/* Same Program surface: switch between native QuickFX and real Rust FX chain. */
+.flow-fx-modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:3px;padding:4px;background:var(--panel2);flex-shrink:0}
+.flow-fx-modes button{padding:9px 3px;background:var(--raise);font-size:.82em;font-weight:650}
+.flow-fx-modes button.on{background:var(--blue)}
+.fx-families{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;flex-shrink:0}
+.fx-families>.btn{height:30px;justify-content:center;background:var(--panel2)}
+.fx-families>.btn.on{background:var(--blue)}
+.flow-tool-body>.editor{height:auto;min-height:0;flex:1;overflow:auto;display:flex;flex-direction:column}
+.flow-tool-body>.editor>.tool-col{flex:0 0 auto;max-height:255px;overflow:auto}
+.flow-tool-body>.editor>.editor-main{flex:0 0 auto;min-height:190px}
+.flow-tool-body>.editor>.prop-col{flex:0 0 auto;overflow:visible}
+.flow-tool-body>.editor .fx-preview{min-height:150px}
+.flow-tool-body>.editor .prop-col>.encoder{min-height:58px}
+.flow-tool-body>.editor .tool-col>.btn{min-height:30px}
+
+.flow-tool-body>.editor .shape-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
+.flow-tool-body>.editor .tool-col{min-width:0}
+.flow-tool-body>.editor .tool-col .btn{white-space:normal;text-align:left}
