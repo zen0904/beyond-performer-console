@@ -6,7 +6,7 @@ use std::{
 use crate::{
     osc::{OscArg, OscClient, OscMessage},
     pangoscript::TalkClient,
-    Backend, Capability, Command, CueAction, CueMode, Feature, Feedback, SendError, TimelineAction,
+    Backend, Capability, Command, CueAction, CueMode, Feature, Feedback, GridClickMode, PageDirection, SendError, TimelineAction,
     ZonePoint,
 };
 
@@ -615,6 +615,18 @@ impl Backend for BeyondBackend {
             )?,
             Command::SetPage(page) => {
                 self.send_osc("/beyond/general/SetPage", vec![OscArg::Int(*page as i32)])?
+            }
+            Command::NavigatePage(direction) => self.talk_command(match direction {
+                PageDirection::Next => "SelectNextPageGrid1",
+                PageDirection::Prev => "SelectPrevPageGrid1",
+            })?,
+            Command::SetGridClickMode(mode) => self.talk_command(match mode {
+                GridClickMode::Toggle => "ClickToggle 1",
+                GridClickMode::Restart => "ClickRestart 1",
+                GridClickMode::Flash => "ClickFlash 1",
+            })?,
+            Command::ResyncBeat(value) => {
+                if *value { self.send_osc("/beyond/general/BeatResync", vec![])?; }
             }
             Command::SetBpm(bpm) => {
                 self.send_osc("/beyond/general/SetBpm", vec![OscArg::Float(*bpm)])?

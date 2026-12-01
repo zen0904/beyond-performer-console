@@ -153,7 +153,7 @@ function Pad({
       next.add(e.pointerId);
       return next;
     });
-    if (mode === "toggle" && !onPress && !feedbackKnown && id !== "MASTER-3" && id !== "MASTER-4") {
+    if (mode === "toggle" && !onPress && !feedbackKnown && id !== "MASTER-3" && id !== "MASTER-4" && id !== "TOOL-1") {
       setLatched((v) => !v);
     }
     onPress?.();
@@ -623,10 +623,19 @@ export default function Home() {
     const layerHandler = (event: Event) => {
       setLayer((event as CustomEvent<{layer:Layer}>).detail.layer);
     };
+    const pageHandler = (event: Event) => {
+      // Grid.PageIndex is the actual 0-based BEYOND Grid1 page selection.
+      // Unlike localStorage, it also follows changes made in BEYOND and on other controllers.
+      const index = (event as CustomEvent<{pageIndex:number}>).detail.pageIndex;
+      const page = index + 1;
+      window.localStorage.setItem("beyondActivePage", String(page));
+      setCuePage((current) => current === page ? current : page);
+    };
     window.addEventListener("beyond-native-grid-mode", modeHandler as EventListener);
     window.addEventListener("beyond-native-fx-active", fxHandler as EventListener);
     window.addEventListener("beyond-native-bpm", bpmHandler as EventListener);
     window.addEventListener("beyond-native-layer", layerHandler as EventListener);
+    window.addEventListener("beyond-native-page-index", pageHandler as EventListener);
     window.addEventListener("beyond-transport-state", transportHandler as EventListener);
     window.addEventListener("beyond-engine-state", engineHandler as EventListener);
     window.setTimeout(replayFeedback, 0);
@@ -638,6 +647,7 @@ export default function Home() {
       window.removeEventListener("beyond-native-fx-active", fxHandler as EventListener);
       window.removeEventListener("beyond-native-bpm", bpmHandler as EventListener);
       window.removeEventListener("beyond-native-layer", layerHandler as EventListener);
+      window.removeEventListener("beyond-native-page-index", pageHandler as EventListener);
     };
   }, []);
 
@@ -796,32 +806,17 @@ export default function Home() {
       }
     }
     if (id === "TOOL-4" || id === "TOOL-8") {
-      if (type !== "controlDown" && nativePagePointers.current.delete(pointerId)) return;
+      // BEYOND handles PageUp/Down by category. Never calculate a local page
+      // number and pretend BEYOND accepted it: its Grid.PageIndex is definitive.
       if (type === "controlDown") {
-        const maximum = nativeCue?.pageCount || 999;
-        const next = Math.max(1, Math.min(maximum,
-          cuePage + (id === "TOOL-8" ? 1 : -1)));
-        if (next === cuePage) return;
-        const native = sendNativeCommand("setPage", next, (ack) => {
-          if (!ack) return;
-          window.localStorage.setItem("beyondActivePage", String(next));
-          setCuePage(next);
-        });
-        if (native) {
+        if (sendNativeCommand("navigatePage", id === "TOOL-8" ? "next" : "prev")) {
           nativePagePointers.current.add(pointerId);
           return;
         }
       }
+      if (nativePagePointers.current.delete(pointerId)) return;
     }
-    const sent = sendControlEvent(type, id, value, layer);
-    if (sent && type === "controlDown" && (id === "TOOL-4" || id === "TOOL-8")) {
-      setCuePage((previous) => {
-        const maximum = nativeCue?.pageCount || 999;
-        const next = Math.max(1, Math.min(maximum, previous + (id === "TOOL-8" ? 1 : -1)));
-        window.localStorage.setItem("beyondActivePage", String(next));
-        return next;
-      });
-    }
+    sendControlEvent(type, id, value, layer);
   }, [layer, cuePage, gridMode, nativeCue, fxNames, fxSelected]);
 
   const cueImages = new Map((nativeCue?.thumbnails ?? []).map(
@@ -855,7 +850,9 @@ export default function Home() {
             AUX Encoders: <b style={{ fontSize: "1.12em" }}>{AUX_ENCODER_LEGEND[layer]}</b>
           </div>
           {[1,2,3,4].map((n) => (
-            <EndlessEncoder key={n} id={`AUX-E${n}`} label={`AUX ${n}`} onEvent={onEvent}/>
+            <EndlessEncoder key={String(layer) + "-" + n} id={"AUX-E" + n}
+              label={layer === 3 ? "Channel " + (n + 4) : "AUX " + n}
+              onEvent={onEvent}/>
           ))}
         </div>
 

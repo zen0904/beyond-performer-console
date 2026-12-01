@@ -69,6 +69,21 @@ pub enum CueMode {
     Multi,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PageDirection {
+    Next,
+    Prev,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GridClickMode {
+    Toggle,
+    Restart,
+    Flash,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum TimelineAction {
@@ -111,6 +126,9 @@ pub enum Command {
     StopAll,
     SetCueMode(CueMode),
     SetPage(u32),
+    NavigatePage(PageDirection),
+    SetGridClickMode(GridClickMode),
+    ResyncBeat(bool),
     SetBpm(f32),
     SetCueLiveControl {
         page: u32,
@@ -191,7 +209,10 @@ impl Command {
             | Command::StopCue { .. }
             | Command::StopAll
             | Command::SetCueMode(_)
-            | Command::SetPage(_) => Feature::Cues,
+            | Command::SetPage(_)
+            | Command::NavigatePage(_)
+            | Command::SetGridClickMode(_) => Feature::Cues,
+            Command::ResyncBeat(_) => Feature::LiveMaster,
             Command::SetBpm(_) | Command::SetLiveControl { .. } | Command::SetPause(_) => {
                 Feature::LiveMaster
             }
@@ -254,6 +275,7 @@ impl Backend for MockBackend {
 
     fn execute(&mut self, cmd: &Command) -> Result<Vec<Feedback>, SendError> {
         let mut out = Vec::new();
+        let current_page = self.values.get("cue/page").copied().unwrap_or(1.0);
         let mut set = |key: String, value: f32, out: &mut Vec<Feedback>| {
             self.values.insert(key.clone(), value);
             out.push(Feedback { key, value });
@@ -299,6 +321,23 @@ impl Backend for MockBackend {
             }
             Command::SetPage(page) => {
                 set("cue/page".into(), *page as f32, &mut out);
+            }
+            Command::NavigatePage(direction) => {
+                let next = (current_page + match direction {
+                    PageDirection::Next => 1.0,
+                    PageDirection::Prev => -1.0,
+                }).max(1.0);
+                set("cue/page".into(), next, &mut out);
+            }
+            Command::SetGridClickMode(mode) => {
+                set("grid/mode".into(), match mode {
+                    GridClickMode::Toggle => 3.0,
+                    GridClickMode::Restart => 4.0,
+                    GridClickMode::Flash => 1.0,
+                }, &mut out);
+            }
+            Command::ResyncBeat(value) => {
+                if *value { set("master/beatResync".into(), 1.0, &mut out); }
             }
             Command::SetBpm(bpm) => {
                 set("master/bpm".into(), *bpm, &mut out);

@@ -403,10 +403,12 @@ function queryNativeLiveState() {
     ["pause", "Master.Pause"],
     ["gridmode", "GetGrid1Mode"],
     ["layer", "GetMidiDeviceLayer"],
+    ["page", "Grid.PageIndex"],
     ["bpm", "Master.BPM"],
     ...Array.from({ length: 4 }, (_, i) => ["fxsel" + i, "Master.Fx" + (i + 1)]),
   ];
   const readback = [
+    ...Array.from({ length: 8 }, (_, i) => ["channel" + (i + 1), "Channels." + (i + 1) + ".Value"]),
     ...Array.from({ length: 8 }, (_, i) => ["qf" + i, "QShift." + i + ".Action"]),
     ["speed", "Master.CueSpeed"],
     ["hue", "Master.HueShift"],
@@ -604,6 +606,12 @@ function handleBridgeMessage(raw: string) {
           window.dispatchEvent(new CustomEvent("beyond-native-grid-mode", {
             detail: { mode: Math.round(value) },
           }));
+        } else if (key.startsWith("/beyond-studio/query/performer-page-")) {
+          if (Number.isInteger(value) && value >= 0) {
+            window.dispatchEvent(new CustomEvent("beyond-native-page-index", {
+              detail: { pageIndex: value },
+            }));
+          }
         } else if (key.startsWith("/beyond-studio/query/performer-bpm-")) {
           nativeBpm = value;
           window.dispatchEvent(new CustomEvent("beyond-native-bpm", {
@@ -640,7 +648,18 @@ function handleBridgeMessage(raw: string) {
             fxaction2: "FX-3", fxaction3: "FX-4",
           };
           const name = key.split("/performer-")[1]?.split("-")[0];
-          if (name && /^qf[0-7]$/.test(name) && Number.isFinite(value)) {
+          const channel = /^channel([1-8])$/.exec(name || "");
+          if (channel) {
+            const index = Number(channel[1]);
+            const id = index <= 4 ? "CH-" + index
+              : activeControlLayer === 3 ? "AUX-E" + (index - 4) : null;
+            if (id) {
+              controls = [{
+                id, sourceId: id, nativeValue: value,
+                value: Math.max(0, Math.min(127, Math.round(value * 127))),
+              }];
+            }
+          } else if (name && /^qf[0-7]$/.test(name) && Number.isFinite(value)) {
             const id = "QF-" + (Number(name.slice(2)) + 1);
             controls = [{
               id, sourceId: id, nativeValue: value,
@@ -947,6 +966,15 @@ export function sendControlEvent(
       if (type === "controlDown") return sendNativeObject("Midi1.Layer", Number(layerButton[1]));
       return type === "controlUp" || type === "controlCancel";
     }
+    const channel = /^CH-([1-4])$/.exec(uiId);
+    const auxChannel = layer === 3 ? /^AUX-E([1-4])$/.exec(uiId) : null;
+    if (channel || auxChannel) {
+      if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
+      if (type !== "controlChange") return false;
+      const index = channel ? Number(channel[1]) : Number(auxChannel![1]) + 4;
+      return sendNativeObject("Channels." + index + ".Value",
+        Math.max(0, Math.min(127, value)) / 127);
+    }
     const masterFaders: Record<string, [string, number]> = {
       ANIM: ["Master.AnimationSpeed", 400],
       SIZE: ["Master.Zoom", 100],
@@ -973,6 +1001,15 @@ export function sendControlEvent(
       // queryObject QShift.0.Action reads the applied value (after OSC is enabled).
       return sendNativeObject("QShift." + (Number(qShift[1]) - 1) + ".Action",
         Math.max(0, Math.min(127, value)) * 100 / 127);
+    }
+    const clickMode = /^TOOL-([123])$/.exec(uiId);
+    if (clickMode) {
+      if (type !== "controlDown") return type === "controlUp" || type === "controlCancel";
+      return sendNativeCommand("setGridClickMode", ["toggle", "restart", "flash"][Number(clickMode[1]) - 1]);
+    }
+    if (uiId === "BPM-3") {
+      if (type !== "controlDown") return type === "controlUp" || type === "controlCancel";
+      return sendNativeCommand("resyncBeat", true);
     }
     if (uiId === "MASTER-2" || uiId === "MASTER-3" || uiId === "MASTER-4"
         || uiId === "TOOL-5" || uiId === "TOOL-6") {
