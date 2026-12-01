@@ -300,7 +300,8 @@ function AbsoluteKnob({
     if (!active.current.has(e.pointerId)) return;
     active.current.delete(e.pointerId);
     onEvent(cancelled ? "controlCancel" : "controlUp", id, Math.round(valueRef.current * 1.27), e.pointerId);
-    if (active.current.size === 0) applyFeedback(getControlFeedback(id));
+    // Keep the just-sent live value on screen. Cached feedback may predate
+    // the drag; the next NEW native readback will reconcile it.
   };
 
   const angle = -135 + (value / 100) * 270;
@@ -408,7 +409,7 @@ function EndlessEncoder({
     active.current.delete(e.pointerId);
     if (active.current.size === 0) {
       setTouching(false);
-      applyFeedback(getControlFeedback(id));
+      // Do not snap back to cached pre-drag feedback.
     }
     onEvent(cancelled ? "controlCancel" : "controlUp", id, valueRef.current, e.pointerId);
   };
@@ -529,7 +530,7 @@ function VerticalFader({
     if (!active.current.has(e.pointerId)) return;
     active.current.delete(e.pointerId);
     onEvent(cancelled ? "controlCancel" : "controlUp", id, valueRef.current, e.pointerId);
-    if (active.current.size === 0) applyFeedback(getControlFeedback(id));
+    // The latest thumb position stays displayed until fresh BEYOND readback.
   };
 
   const pct = (value / 127) * 100;
@@ -710,13 +711,13 @@ export default function Home() {
       setFxNames((prev) => ({ ...prev, [line * 16 + cell]: name }));
     };
     window.addEventListener("beyond-native-fx-name", onName);
-    window.addEventListener("beyond-transport-state", readFx);
+    window.addEventListener("beyond-telemetry-ready", readFx);
     readFx();
     const timer = window.setInterval(readFx, 60000);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("beyond-native-fx-name", onName);
-      window.removeEventListener("beyond-transport-state", readFx);
+      window.removeEventListener("beyond-telemetry-ready", readFx);
     };
   }, []);
 
@@ -755,6 +756,7 @@ export default function Home() {
     window.addEventListener("beyond-native-cue-page", onNativePage);
     window.addEventListener("beyond-native-cue-players", onPlayers);
     window.addEventListener("beyond-transport-state", tick);
+    window.addEventListener("beyond-telemetry-ready", tick);
     tick();
     const timer = window.setInterval(tick, 12000);
     return () => {
@@ -762,6 +764,7 @@ export default function Home() {
       window.removeEventListener("beyond-native-cue-page", onNativePage);
       window.removeEventListener("beyond-native-cue-players", onPlayers);
       window.removeEventListener("beyond-transport-state", tick);
+      window.removeEventListener("beyond-telemetry-ready", tick);
     };
   }, [shownPage, layer]);
 
@@ -843,7 +846,7 @@ export default function Home() {
         return;
       }
     }
-    setActiveCount(activePointers.current.size);
+    if (type !== "controlChange") setActiveCount(activePointers.current.size);
     // Tool buttons switch BEYOND immediately, whereas its native getter is
     // polled every 1.5s. The next Cue press must already use the new click
     // action (especially Flash), then the getter reconciles actual state.

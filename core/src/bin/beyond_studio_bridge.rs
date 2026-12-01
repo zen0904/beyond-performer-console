@@ -114,6 +114,8 @@ enum ClientPacket {
         time_ms: u32,
         #[serde(default)]
         preview_slot: Option<u32>,
+        #[serde(default)]
+        positions: Vec<NativeAnimatedCuePosition>,
     },
     QueryNativeCueRawFrames {
         request_id: String,
@@ -1416,6 +1418,13 @@ fn logical_zone_to_sdk(logical_zone: u32) -> Result<u32, String> {
         .ok_or_else(|| "zone ids are one-based and must be >= 1".into())
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeAnimatedCuePosition {
+    slot: u32,
+    time_ms: u32,
+}
+
 #[derive(Clone, Copy)]
 struct FrameStats {
     points: usize,
@@ -1763,9 +1772,11 @@ fn handle_packet(
             Err(error) => Some(error_packet(Some(request_id), error)),
         },
         ClientPacket::QueryNativeCueAnimatedPage {
-            request_id, page, slots, time_ms, preview_slot,
+            request_id, page, slots, time_ms, preview_slot, positions,
         } => match cue_mobo::read_animated_page(
-            page, &slots, time_ms, preview_slot, beyond_host,
+            page, &slots, time_ms, preview_slot,
+            &positions.into_iter().map(|item| (item.slot, item.time_ms)).collect(),
+            beyond_host,
         ) {
             Ok(images) => Some(ServerPacket::NativeCueAnimatedPage {
                 protocol: PROTOCOL, request_id, page, time_ms, images,

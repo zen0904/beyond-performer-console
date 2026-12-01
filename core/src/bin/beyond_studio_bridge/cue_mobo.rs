@@ -455,7 +455,8 @@ where
 /// individual HTTP/WS requests, one request burst returns the entire Grid
 /// together, preserving responsiveness of the separate control connection.
 pub fn read_animated_page(
-    page: u32, slots: &[u32], time_ms: u32, preview_slot: Option<u32>, host: &str,
+    page: u32, slots: &[u32], time_ms: u32, preview_slot: Option<u32>,
+    positions: &std::collections::HashMap<u32, u32>, host: &str,
 ) -> Result<Vec<NativeCueImage>, String> {
     if page == 0 || slots.iter().any(|&slot| slot == 0 || slot > 256) {
         return Err("Native animation Cue page/slot is not 1-based".into());
@@ -469,7 +470,7 @@ pub fn read_animated_page(
         *session = Some(connect_native(host)?);
     }
     let result = fetch_animated_page(
-        session.as_mut().unwrap(), page, slots, time_ms, preview_slot,
+        session.as_mut().unwrap(), page, slots, time_ms, preview_slot, positions,
     );
     if result.is_err() {
         *session = None;
@@ -479,7 +480,7 @@ pub fn read_animated_page(
 
 fn fetch_animated_page(
     ws: &mut MoboSocket, page: u32, slots: &[u32], time_ms: u32,
-    preview_slot: Option<u32>,
+    preview_slot: Option<u32>, positions: &std::collections::HashMap<u32, u32>,
 ) -> Result<Vec<NativeCueImage>, String> {
     use std::collections::{BTreeMap, BTreeSet};
     let expected: BTreeSet<u32> = slots.iter().copied().collect();
@@ -490,7 +491,8 @@ fn fetch_animated_page(
         request(ws, json!({
             "Cmd":"cuethumb", "size":if preview_slot == Some(slot) {256} else {64},
             "page":page_index, "cue":slot-1,
-            "time":time_ms, "backcolor":"$000000"
+            "time":positions.get(&slot).copied().unwrap_or(time_ms),
+            "backcolor":"$000000"
         }))?;
     }
     let mut images = BTreeMap::<u32, NativeCueImage>::new();

@@ -44,6 +44,8 @@ let cueRequest: { page: number; sentAt: number } | null = null;
 let frameRequest: { page: number; slot: number; timeMs: number; sentAt: number } | null = null;
 
 let socket: WebSocket | null = null;
+let telemetrySocket: WebSocket | null = null;
+let telemetryReconnect: ReturnType<typeof setTimeout> | null = null;
 let state: TransportState = "disconnected";
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let laserEnabledTimer: ReturnType<typeof setInterval> | null = null;
@@ -54,6 +56,10 @@ let activeControlLayer: Layer = 1;
 let nativeEngineOnline = false;
 let nativeQueryTick = 0;
 let nativeBpm: number | null = null;
+// Native BEYOND CueSpeed is a playback multiplier: on this BEYOND 5.5 build
+// 1.0 reads back as its normal rate. Pause freezes the native player clocks.
+let nativeCueSpeed = 1;
+let nativeCuePaused = false;
 let bpmTapTimes: number[] = [];
 const commandPending = new Map<string, (accepted: boolean) => void>();
 
@@ -390,9 +396,68 @@ function isNativeBridge() {
   return socket?.url.includes(":8766/ws") ?? false;
 }
 
+function telemetryReady(): WebSocket | null {
+  return telemetrySocket?.readyState === WebSocket.OPEN ? telemetrySocket : null;
+}
+
+// Send low-priority PangoScript reads in short bursts instead of locking
+// BEYOND Talk for hundreds of milliseconds on each 60/64-property sweep.
+const telemetryQueue: string[] = [];
+let telemetryTimer: ReturnType<typeof setTimeout> | null = null;
+function enqueueTelemetry(packet: object) {
+  telemetryQueue.push(JSON.stringify(packet));
+  if (telemetryTimer !== null) return;
+  const drain = () => {
+    telemetryTimer = null;
+    const read = telemetryReady();
+    if (!read) { telemetryQueue.length = 0; return; }
+    for (let i = 0; i < 4 && telemetryQueue.length; i++) {
+      read.send(telemetryQueue.shift()!);
+    }
+    if (telemetryQueue.length) telemetryTimer = setTimeout(drain, 16);
+  };
+  // Accumulate all synchronous queries from the same read sweep before
+  // dispatching the first four; otherwise each enqueue flushes immediately.
+  telemetryTimer = setTimeout(drain, 0);
+}
+
+function connectTelemetry() {
+  if (typeof window === "undefined" || !isNativeBridge()) return;
+  if (telemetrySocket?.readyState === WebSocket.CONNECTING
+      || telemetrySocket?.readyState === WebSocket.OPEN) return;
+  const url = directBridgeUrl();
+  if (!url) return;
+  const read = new WebSocket(url);
+  telemetrySocket = read;
+  read.onopen = () => {
+    if (read !== telemetrySocket) return;
+    // Cue metadata needs to be available before the 64 FX-name lookups.
+    window.dispatchEvent(new Event("beyond-telemetry-ready"));
+    queryNativeLiveState();
+  };
+  read.onmessage = (event) => handleBridgeMessage(String(event.data), true);
+  read.onerror = () => read.close();
+  read.onclose = () => {
+    if (read !== telemetrySocket) return;
+    telemetrySocket = null;
+    if (telemetryTimer) clearTimeout(telemetryTimer);
+    telemetryTimer = null;
+    telemetryQueue.length = 0;
+    cueRequest = null;
+    frameRequest = null;
+    if (state === "connected" && !telemetryReconnect) {
+      telemetryReconnect = setTimeout(() => {
+        telemetryReconnect = null;
+        connectTelemetry();
+      }, 900);
+    }
+  };
+}
+
 function queryNativeLiveState() {
-  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return;
-  socket.send(JSON.stringify({
+  const read = telemetryReady();
+  if (!read) return;
+  read.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "sdkStatus",
     requestId: "performer-sdk-" + ++nativeRequestNumber,
   }));
@@ -407,6 +472,7 @@ function queryNativeLiveState() {
     ["secondarypage", "Grid2.PageIndex"],
     ["secondarymode", "GetGrid2Mode"],
     ["bpm", "Master.BPM"],
+    ["cuespeed", "Master.CueSpeed"],
     ...Array.from({ length: 4 }, (_, i) => ["fxsel" + i, "Master.Fx" + (i + 1)]),
   ];
   const readback = [
@@ -429,11 +495,11 @@ function queryNativeLiveState() {
   for (const [label, property] of (
     ++nativeQueryTick % 3 === 0 ? [...fast, ...readback] : fast
   )) {
-    socket.send(JSON.stringify({
+    enqueueTelemetry({
       protocol: "beyond-studio/v1", type: "queryObject",
       requestId: "performer-" + label + "-" + ++nativeRequestNumber,
       property,
-    }));
+    });
   }
 }
 
@@ -462,27 +528,77 @@ export function sendNativeObject(property: string, value: number): boolean {
   return true;
 }
 
+// Continuous fader/encoder drags keep the first position immediate, then
+// coalesce intermediate values: never queue 100+ obsolete positions in front
+// of the user's next button press. Release flushes the latest final value.
+const lastContinuousWrite = new Map<string, number>();
+const pendingContinuous = new Map<string, number>();
+const continuousTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+export function sendNativeContinuousObject(property: string, value: number): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN || !Number.isFinite(value)) {
+    return false;
+  }
+  const time = performance.now();
+  const last = lastContinuousWrite.get(property) ?? -Infinity;
+  if (time - last >= 25 && !continuousTimers.has(property)) {
+    lastContinuousWrite.set(property, time);
+    return sendNativeObject(property, value);
+  }
+  pendingContinuous.set(property, value);
+  if (!continuousTimers.has(property)) {
+    continuousTimers.set(property, setTimeout(() => {
+      continuousTimers.delete(property);
+      const latest = pendingContinuous.get(property);
+      pendingContinuous.delete(property);
+      if (latest !== undefined) {
+        lastContinuousWrite.set(property, performance.now());
+        sendNativeObject(property, latest);
+      }
+    }, Math.max(1, 25 - (time - last))));
+  }
+  return true;
+}
+
+function flushNativeContinuousObjects() {
+  for (const [property, value] of pendingContinuous) {
+    const timer = continuousTimers.get(property);
+    if (timer) clearTimeout(timer);
+    continuousTimers.delete(property);
+    lastContinuousWrite.set(property, performance.now());
+    sendNativeObject(property, value);
+  }
+  pendingContinuous.clear();
+}
+
 // Names are queried directly from the BEYOND Object Tree FX.<line>.<cell>.Name.
 // No local preset names or simulated FX states are substituted.
+let fxNamesLastReadAt = -Infinity;
 export function queryNativeFxNames(): boolean {
-  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  const read = telemetryReady();
+  if (!read) return false;
+  // Home can mount as the read WS opens; do not enqueue the same 64 FX names
+  // twice during one startup. Periodic refresh still runs every 60s.
+  if (performance.now() - fxNamesLastReadAt < 5000) return true;
+  fxNamesLastReadAt = performance.now();
   for (let line = 0; line < 4; line++) {
     for (let cell = 0; cell < 16; cell++) {
-      socket.send(JSON.stringify({
+      enqueueTelemetry({
         protocol: "beyond-studio/v1", type: "queryObject",
         requestId: "performer-fx-" + line + "-" + cell + "-" + ++nativeRequestNumber,
         property: "FX." + line + "." + cell + ".Name",
-      }));
+      });
     }
   }
   return true;
 }
 
 export function queryNativeCuePage(page: number): boolean {
-  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN || page < 1) return false;
+  const read = telemetryReady();
+  if (!read || page < 1) return false;
   if (cueRequest?.page === page && Date.now() - cueRequest.sentAt < 8000) return false;
   cueRequest = { page, sentAt: Date.now() };
-  socket.send(JSON.stringify({
+  read.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "queryNativeCueThumbnails",
     requestId: "performer-cues-" + ++nativeRequestNumber, page,
   }));
@@ -511,7 +627,44 @@ export function startNativeCueAnimation(
   let inflight = false;
   let lastSentAt = 0;
   let requestNumber = 0;
-  const origin = performance.now();
+  // All previews advance in BEYOND timeline milliseconds. Active Cues
+  // restart their timeline from the first native player notification; idle
+  // previews advance at native Master CueSpeed, not an arbitrary visual tempo.
+  let cueClock = 0;
+  let clockAt = performance.now();
+  let cueSpeed = nativeCueSpeed;
+  let paused = nativeCuePaused;
+  const nativePlayerStarts = new Map<number, number>();
+  const nowOnCueClock = () => {
+    const now = performance.now();
+    if (!paused) cueClock += (now - clockAt) * cueSpeed;
+    clockAt = now;
+    return cueClock;
+  };
+  const onNativePlayers = (event: Event) => {
+    const players = (event as CustomEvent<{ page: number; slot: number }[]>).detail;
+    const cursor = nowOnCueClock();
+    const visible = new Set(players.filter(item => item.page === page)
+      .map(item => item.slot));
+    for (const slot of nativePlayerStarts.keys()) {
+      if (!visible.has(slot)) nativePlayerStarts.delete(slot);
+    }
+    for (const slot of visible) {
+      if (!nativePlayerStarts.has(slot)) nativePlayerStarts.set(slot, cursor);
+    }
+  };
+  const onNativeCueSpeed = (event: Event) => {
+    nowOnCueClock();
+    const value = (event as CustomEvent<number>).detail;
+    if (Number.isFinite(value) && value >= 0) cueSpeed = value;
+  };
+  const onNativePause = (event: Event) => {
+    nowOnCueClock();
+    paused = (event as CustomEvent<boolean>).detail;
+  };
+  window.addEventListener("beyond-native-cue-players", onNativePlayers);
+  window.addEventListener("beyond-native-cue-speed", onNativeCueSpeed);
+  window.addEventListener("beyond-native-cue-pause", onNativePause);
 
   const clearWait = () => {
     if (nextTimer) clearTimeout(nextTimer);
@@ -527,13 +680,18 @@ export function startNativeCueAnimation(
     if (stopped || inflight || ws?.readyState !== WebSocket.OPEN) return;
     inflight = true;
     lastSentAt = performance.now();
+    const cursor = nowOnCueClock();
+    const position = (elapsed: number) => Math.floor(Math.max(0, elapsed)) % 2_147_483_647;
     ws.send(JSON.stringify({
       protocol: "beyond-studio/v1",
       type: "queryNativeCueAnimatedPage",
       requestId: "live-animation-" + (++requestNumber),
       page,
       slots,
-      timeMs: Math.floor((lastSentAt - origin) % 60000),
+      timeMs: position(cursor),
+      positions: slots.map(slot => ({
+        slot, timeMs: position(cursor - (nativePlayerStarts.get(slot) ?? 0)),
+      })),
       previewSlot: currentPreviewSlot() ?? undefined,
     }));
     // If BEYOND is temporarily busy, reconnect just this animation channel.
@@ -587,23 +745,27 @@ export function startNativeCueAnimation(
   return () => {
     stopped = true;
     clearWait();
+    window.removeEventListener("beyond-native-cue-players", onNativePlayers);
+    window.removeEventListener("beyond-native-cue-speed", onNativeCueSpeed);
+    window.removeEventListener("beyond-native-cue-pause", onNativePause);
     ws?.close();
     ws = null;
   };
 }
 
 export function queryNativeCueFrame(page: number, slot: number, timeMs: number): boolean {
-  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  const read = telemetryReady();
+  if (!read) return false;
   if (frameRequest && Date.now() - frameRequest.sentAt < 4000) return false;
   frameRequest = { page, slot, timeMs, sentAt: Date.now() };
-  socket.send(JSON.stringify({
+  read.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "queryNativeCueFrame",
     requestId: "performer-frame-" + ++nativeRequestNumber,
     page, slot, timeMs: Math.max(0, Math.floor(timeMs)),
   }));
   return true;
 }
-function handleBridgeMessage(raw: string) {
+function handleBridgeMessage(raw: string, fromTelemetry = false) {
   try {
     const message = JSON.parse(raw) as {
       type?: string;
@@ -619,6 +781,11 @@ function handleBridgeMessage(raw: string) {
       slot?: number; pngBase64?: string;
       loaded?: boolean; beyondReady?: boolean;
     };
+    // BEYOND broadcasts feedback/player/MIDI snapshots to EVERY WS subscriber.
+    // The main control socket already receives them. Do not process a second
+    // copy on the telemetry socket: it doubled FX and fader updates on iPad.
+    if (fromTelemetry && (message.type === "feedback"
+        || message.type === "nativeCuePlayers" || message.type === "midi")) return;
     if ((message.type === "ack" || message.type === "error")
         && message.requestId?.startsWith("performer-command-")) {
       const done = commandPending.get(message.requestId);
@@ -705,6 +872,10 @@ function handleBridgeMessage(raw: string) {
           }];
         } else if (key.startsWith("/beyond-studio/query/performer-pause-")) {
           const active = value > 0.5;
+          if (nativeCuePaused !== active) {
+            nativeCuePaused = active;
+            window.dispatchEvent(new CustomEvent("beyond-native-cue-pause", { detail: active }));
+          }
           controls = [{
             id: "MASTER-3", sourceId: "MASTER-PAUSE",
             active, value: active ? 127 : 0,
@@ -730,6 +901,12 @@ function handleBridgeMessage(raw: string) {
           window.dispatchEvent(new CustomEvent("beyond-native-secondary-grid-mode", {
             detail: { mode: Math.round(value) },
           }));
+        } else if (key.startsWith("/beyond-studio/query/performer-cuespeed-")) {
+          if (nativeCueSpeed !== value && value >= 0) {
+            nativeCueSpeed = value;
+            window.dispatchEvent(new CustomEvent("beyond-native-cue-speed", { detail: value }));
+          }
+          continue;
         } else if (key.startsWith("/beyond-studio/query/performer-bpm-")) {
           nativeBpm = value;
           window.dispatchEvent(new CustomEvent("beyond-native-bpm", {
@@ -877,7 +1054,7 @@ function connectDirect() {
     socket.onopen = () => {
       dispatchTransportState("connected");
       if (isNativeBridge()) {
-        queryNativeLiveState();
+        connectTelemetry();
         if (laserEnabledTimer) clearInterval(laserEnabledTimer);
         laserEnabledTimer = setInterval(queryNativeLiveState, 1500);
       }
@@ -900,6 +1077,13 @@ function connectDirect() {
       frameRequest = null;
       if (laserEnabledTimer) clearInterval(laserEnabledTimer);
       laserEnabledTimer = null;
+      if (telemetryReconnect) clearTimeout(telemetryReconnect);
+      telemetryReconnect = null;
+      telemetrySocket?.close();
+      telemetrySocket = null;
+      if (telemetryTimer) clearTimeout(telemetryTimer);
+      telemetryTimer = null;
+      telemetryQueue.length = 0;
       socket = null;
       dispatchTransportState("disconnected");
       scheduleReconnect();
@@ -1060,6 +1244,7 @@ export function sendControlEvent(
   value: number,
   layer: Layer,
 ): boolean {
+  if (type === "controlUp" || type === "controlCancel") flushNativeContinuousObjects();
   // These commands have a known BEYOND native path. Do not route them through
   // an unrelated MIDI map or claim success from a momentary button echo.
   if (isNativeBridge()) {
@@ -1102,7 +1287,7 @@ export function sendControlEvent(
       const properties = ["Master.SizeX", "Master.SizeY", "Master.PositionX", "Master.PositionY"];
       const index = Number(auxGeometry[1]) - 1;
       const normalized = Math.max(0, Math.min(127, value)) / 127;
-      return sendNativeObject(properties[index], index < 2 ? normalized * 100
+      return sendNativeContinuousObject(properties[index], index < 2 ? normalized * 100
         : (normalized * 2 - 1) * 100);
     }
     const channel = /^CH-([1-4])$/.exec(uiId);
@@ -1111,7 +1296,7 @@ export function sendControlEvent(
       if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
       if (type !== "controlChange") return false;
       const index = channel ? Number(channel[1]) : Number(auxChannel![1]) + 4;
-      return sendNativeObject("Channels." + index + ".Value",
+      return sendNativeContinuousObject("Channels." + index + ".Value",
         Math.max(0, Math.min(127, value)) / 127);
     }
     const masterFaders: Record<string, [string, number]> = {
@@ -1130,7 +1315,7 @@ export function sendControlEvent(
     if (nativeMaster) {
       if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
       if (type !== "controlChange") return false;
-      return sendNativeObject(nativeMaster[0], Math.max(0, Math.min(127, value)) * nativeMaster[1] / 127);
+      return sendNativeContinuousObject(nativeMaster[0], Math.max(0, Math.min(127, value)) * nativeMaster[1] / 127);
     }
     const qShift = /^QF-([1-8])$/.exec(uiId);
     if (qShift) {
@@ -1138,7 +1323,7 @@ export function sendControlEvent(
       if (type !== "controlChange") return false;
       // BEYOND 5.5 tested: /b/QShift/0/Action accepts 0..100 and native
       // queryObject QShift.0.Action reads the applied value (after OSC is enabled).
-      return sendNativeObject("QShift." + (Number(qShift[1]) - 1) + ".Action",
+      return sendNativeContinuousObject("QShift." + (Number(qShift[1]) - 1) + ".Action",
         Math.max(0, Math.min(127, value)) * 100 / 127);
     }
     const clickMode = /^TOOL-([123])$/.exec(uiId);
