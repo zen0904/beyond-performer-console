@@ -17,7 +17,7 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   bam: "writeOnly",
   safety: "writeOnly",
 };
-const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame", "queryNativeFxNames"]);
+const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame", "previewFxFrame", "queryNativeFxNames"]);
 
 function blankStudio(countP = 1, countZ = 1): StudioState {
   const s = initialState();
@@ -181,6 +181,7 @@ export class LiveBackend implements Backend {
   private renderQueue: Promise<void> = Promise.resolve();
   private renderTimer: ReturnType<typeof setTimeout> | null = null;
   private renderActive = false;
+  private fxPreviewBusy = false;
   private ready = false;
 
   constructor() { if (typeof window !== "undefined") this.connect(); }
@@ -251,6 +252,7 @@ export class LiveBackend implements Backend {
       if (this.renderTimer) clearTimeout(this.renderTimer);
       this.renderTimer = null;
       this.renderActive = false;
+      this.fxPreviewBusy = false;
       setTimeout(() => { if (this.socket === socket) this.connect(); }, 1500);
     };
     socket.onerror = () => {};
@@ -528,7 +530,9 @@ export class LiveBackend implements Backend {
     const fileName = name + ".zenlaser";
     const path = await this.studioShowPath(fileName);
     const workspace = { ...this.state.workspace, name, path, dirty: false };
-    const savedState = { ...this.state, workspace };
+    // The fast-changing rendered Frame preview is not part of a Studio Show.
+    const { fxFramePreview: _preview, ...persisted } = this.state;
+    const savedState = { ...persisted, workspace };
     await this.request("saveShow", { path, state: savedState }, "showSaved");
     this.emit({
       ...savedState,
@@ -817,8 +821,8 @@ export class LiveBackend implements Backend {
       this.log("Offline: " + cmd.t);
       return;
     }
-    if (cmd.t === "queryNativeFxNames") {
-      // Query names without queueing them ahead of live controls.
+    if (cmd.t === "queryNativeFxNames" || cmd.t === "previewFxFrame") {
+      // Read-only native queries never queue ahead of live controls.
       void this.dispatch(cmd).catch((e: Error) => this.log(cmd.t + ": " + e.message));
       return;
     }
@@ -843,6 +847,34 @@ export class LiveBackend implements Backend {
       case "cueOp": case "focusCue": case "setLaserZones":
       case "undo": case "redo": case "clear": case "clearAll":
         await this.programmer(cmd); return;
+      case "previewFxFrame": {
+        if (this.fxPreviewBusy) return;
+        if (!this.state.shapes.length) {
+          this.emit({ ...this.state, fxFramePreview: { timeMs: cmd.timeMs, points: [] } });
+          return;
+        }
+        this.fxPreviewBusy = true;
+        try {
+          const selected = this.state.lasers.filter((laser) =>
+            this.state.selection.includes(laser.id));
+          const zoneId = selected[0]?.zoneIds[0] ?? this.state.zones[0]?.id;
+          const zone = this.state.zones.find((item) => item.id === zoneId);
+          const packet = await this.request("previewFxFrame", {
+            shapes: this.state.shapes, fx: this.state.fx,
+            frame: this.state.frame, timeSeconds: cmd.timeMs / 1000, bpm: 120,
+            bam: this.state.safety.bam ? zone?.bam ?? null : null,
+            safety: { safeArea: this.state.safety.safeArea, masks: this.state.safety.masks },
+          }, "fxFramePreview");
+          if (!Array.isArray(packet.points)) throw new Error("Rust FX Frame unavailable");
+          this.emit({ ...this.state, fxFramePreview: {
+            timeMs: cmd.timeMs,
+            points: packet.points as { x: number; y: number; color: number }[],
+          } });
+        } finally {
+          this.fxPreviewBusy = false;
+        }
+        return;
+      }
       case "queryNativeFxNames": {
         // Native Object Tree names, one row at a time. The read is kept off
         // the performance page until its FX panel is actually opened.

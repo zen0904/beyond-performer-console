@@ -296,6 +296,21 @@ enum ClientPacket {
         bpm: f32,
         frame: FrameSettings,
     },
+    PreviewFxFrame {
+        request_id: String,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default)]
+        bam: Option<BamMap>,
+        #[serde(default)]
+        safety: Option<SafetyGeometry>,
+        #[serde(default)]
+        time_seconds: f32,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
     StartRender {
         request_id: String,
         render_id: String,
@@ -363,6 +378,14 @@ enum CueQueryKind {
     CaptionColor,
     Caption,
     Brightness,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FxPreviewPoint {
+    x: f32,
+    y: f32,
+    color: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -503,6 +526,11 @@ enum ServerPacket {
         timeline_duration_ms: Option<i32>,
         timeline_online: Option<bool>,
         error: Option<String>,
+    },
+    FxFramePreview {
+        protocol: &'static str,
+        request_id: String,
+        points: Vec<FxPreviewPoint>,
     },
     RenderState {
         protocol: &'static str,
@@ -2342,6 +2370,36 @@ fn handle_packet(
                     Some(request_id),
                     "BEYOND SDK is not loaded on this bridge".into(),
                 )),
+            }
+        }
+        ClientPacket::PreviewFxFrame {
+            request_id, shapes, fx, bam, safety, time_seconds, bpm, frame,
+        } => {
+            // Read-only: use the exact SDK Frame/FX/BAM/Safety pipeline but
+            // never create an output Image for an editor preview request.
+            let result = (|| -> Result<Vec<FxPreviewPoint>, String> {
+                let built = beyond_studio_core::framegen::build_frame(&shapes, &frame)
+                    .map_err(|e| e.to_string())?;
+                let mut points = beyond_studio_core::fx::apply_fx(
+                    &built.points, &fx, time_seconds, bpm,
+                ).map_err(|e| e.to_string())?;
+                if let Some(bam) = bam.as_ref() {
+                    beyond_studio_core::bam::apply_bam(&mut points, bam)
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(safety) = safety.as_ref() {
+                    beyond_studio_core::safety::apply_safety_geometry(&mut points, safety)
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(points.into_iter().map(|p| FxPreviewPoint {
+                    x: p.x, y: p.y, color: p.color,
+                }).collect())
+            })();
+            match result {
+                Ok(points) => Some(ServerPacket::FxFramePreview {
+                    protocol: PROTOCOL, request_id, points,
+                }),
+                Err(error) => Some(error_packet(Some(request_id), error)),
             }
         }
         ClientPacket::StartRender {

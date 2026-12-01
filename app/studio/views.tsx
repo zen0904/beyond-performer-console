@@ -697,7 +697,49 @@ const FX_LIB: [string, FxCategory, FxFamily][] = [
   ["Move Y", "position", "Motion"], ["Circle Path", "position", "Motion"],
 ];
 
+function FxFrameCanvas({ points }: { points: { x: number; y: number; color: number }[] }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const context = canvas.current?.getContext("2d");
+    if (!context) return;
+    const width = context.canvas.width, height = context.canvas.height;
+    context.fillStyle = "#050608";
+    context.fillRect(0, 0, width, height);
+    context.strokeStyle = "#202630";
+    context.lineWidth = 1;
+    context.beginPath();
+    context.moveTo(width / 2, 0); context.lineTo(width / 2, height);
+    context.moveTo(0, height / 2); context.lineTo(width, height / 2);
+    context.stroke();
+    const scale = Math.min(width, height) * 0.46 / 32767;
+    for (let index = 1; index < points.length; index++) {
+      const p = points[index], prev = points[index - 1];
+      if (!p.color || !prev.color) continue;
+      const color = p.color;
+      const r = color & 255, g = (color >>> 8) & 255, b = (color >>> 16) & 255;
+      context.strokeStyle = `rgb(${r},${g},${b})`;
+      context.lineWidth = 1.6;
+      context.beginPath();
+      context.moveTo(width / 2 + prev.x * scale, height / 2 - prev.y * scale);
+      context.lineTo(width / 2 + p.x * scale, height / 2 - p.y * scale);
+      context.stroke();
+    }
+  }, [points]);
+  return <canvas ref={canvas} className="fx-real-preview" width={720} height={480}
+    aria-label="Rust generated laser scan frame preview" />;
+}
+
 export function FxEditor({ s, send, be }: P) {
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (be.name !== "Windows / BEYOND native") return;
+    const start = performance.now();
+    sendRef.current({ t: "previewFxFrame", timeMs: 0 });
+    const timer = window.setInterval(() =>
+      sendRef.current({ t: "previewFxFrame", timeMs: performance.now() - start }), 200);
+    return () => window.clearInterval(timer);
+  }, [be.name]);
   const [family, setFamily] = useState<FxFamily>("Point");
   const [focus, setFocus] = useState<number>(s.fx[0]?.id ?? 0);
   const fx = s.fx;
@@ -730,18 +772,16 @@ export function FxEditor({ s, send, be }: P) {
           ))}
           <span className="fx-arrow">→</span><div className="fx-node src">OUT</div>
         </div>
-        <div className="fx-preview" title="Source geometry only; the running Rust FX chain renders through BEYOND SDK">
-          <svg viewBox="-1.2 -1.2 2.4 2.4" className="frame-canvas small">
-            {s.shapes.map((o) => {
-              const clone = fx.find((x) => x.enabled && x.category === "clone");
-              const rot = fx.find((x) => x.enabled && x.type === "Rotate");
-              const copies = clone ? clone.repeat : 1;
-              return Array.from({ length: copies }, (_, k) => (
-                <ShapePath key={`${o.id}-${k}`} o={{ ...o, rot: o.rot + (rot ? rot.amount * 180 * rot.direction : 0) + (k * 360) / copies, sx: o.sx * (1 - k * 0.12), sy: o.sy * (1 - k * 0.12) }} />
-              ));
-            })}
-          </svg>
+        <div className="fx-preview">
+          {be.name === "Windows / BEYOND native" ?
+            <FxFrameCanvas points={s.fxFramePreview?.points ?? []} /> :
+            <svg viewBox="-1.2 -1.2 2.4 2.4" className="frame-canvas small">
+              {s.shapes.map((o) => <ShapePath key={o.id} o={o} />)}
+            </svg>}
         </div>
+        <div className="fx-preview-caption">{be.name === "Windows / BEYOND native"
+          ? `Rust Frame · ${s.fxFramePreview?.points.length ?? 0} scan points · BEYOND SDK Image pipeline`
+          : "Mock source preview"}</div>
         <Btn kind="store" onClick={() => send({ t: "saveWorkspace" })}>Save FX in Studio Show</Btn>
         <div className="muted">FX Renderer uses BEYOND SDK Image. Studio Show is not a native BEYOND Cue.</div>
       </div>

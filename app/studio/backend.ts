@@ -21,6 +21,7 @@ export type Command =
   | { t: "cueOp"; op: "store" | "update" | "rename" | "delete" | "move" | "copy"; page: number; slot: number; to?: number; name?: string }
   | { t: "focusCue"; page: number; slot: number }
   | { t: "previewNativeCueFrame"; page: number; slot: number; timeMs: number }
+  | { t: "previewFxFrame"; timeMs: number }
   | { t: "saveNativeWorkspace" }
   | { t: "loadNativeCuePoints"; page: number; slot: number }
   | { t: "setNativeCuePoint"; page: number; slot: number; frame: number; point: number;
@@ -172,6 +173,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     s.lasers.map((l) => (ids.includes(l.id) ? f(l) : l));
   switch (c.t) {
     case "queryNativeFxNames":
+    case "previewFxFrame":
     case "previewNativeCueFrame":
     case "saveNativeWorkspace":
     case "loadNativeCuePoints":

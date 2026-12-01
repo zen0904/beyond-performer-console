@@ -240,6 +240,7 @@ export type StudioState = {
   focusedCue: string | null;
   cueMode: "single" | "multi";
   nativeFramePreview?: { page: number; slot: number; timeMs: number; dataUrl: string };
+  fxFramePreview?: { timeMs: number; points: { x: number; y: number; color: number }[] };
   nativeCueVectors?: {
     page: number; slot: number;
     frames: NativeCueVectorFrame[];
