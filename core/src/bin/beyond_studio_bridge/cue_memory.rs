@@ -177,6 +177,22 @@ pub struct NativeZoneMeshGrid {
     pub points: Vec<NativeMeshPoint>,
 }
 
+/// Live BEYOND 5.5 TlxPlayer (not Timeline) positions read directly from the
+/// running native player instances. Page and slot are one-based.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCuePlayhead {
+    pub page: u32,
+    pub slot: u32,
+    pub time_ms: u32,
+    pub beat_position: f64,
+}
+
+#[cfg(not(windows))]
+pub fn read_native_cue_playheads() -> Result<Vec<NativeCuePlayhead>, String> {
+    Ok(Vec::new())
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeRawCue {
@@ -223,6 +239,7 @@ mod windows {
     use super::{
         decode_pangolin_0x65, encode_pangolin_0x65, NativePointEdit, NativePointXY,
         NativeRawCue, NativeRawFrame, NativeZoneMeshGrid, NativeMeshPoint,
+        NativeCuePlayhead,
     };
     use std::{
         ffi::c_void,
@@ -454,6 +471,100 @@ mod windows {
             unsafe { VirtualFreeEx(process.0, region, 0, 0x8000) };
         }
         result
+    }
+
+    // BEYOND 5.5 Build 2030 native Delphi TlxPlayer VMT.
+    // Full runtime object comparison against the real Cue 42/4 established:
+    // +0xf8   u32 = 1 while a Cue is playing, zero on release
+    // +0x11c  high16 = zero-based Page, low16 = zero-based Slot
+    // +0x120  f64 native Cue elapsed seconds
+    // +0x128  f64 native beat position (2 beats/second at Master.BPM=120)
+    // These are live Grid Cue Player clocks, NOT TimelineGetPos.
+    const PLAYER_VMT: u64 = 0x0232_0130;
+    static CACHED_CUE_PLAYERS: OnceLock<Mutex<Option<(u32, Vec<usize>)>>> = OnceLock::new();
+
+    fn native_cue_player_addresses(process: &Process, pid: u32) -> Result<Vec<usize>, String> {
+        let cache = CACHED_CUE_PLAYERS.get_or_init(|| Mutex::new(None));
+        let mut cached = cache.lock().map_err(|e| e.to_string())?;
+        if let Some((cached_pid, addresses)) = cached.as_ref() {
+            // Read only ~1KB on each 8fps batch. Scan the full BEYOND heap
+            // once per PID, never on every animation frame.
+            if *cached_pid == pid && addresses.len() >= 1
+                && addresses.iter().take(5).all(|&address|
+                    u64_at(process, address) == Some(PLAYER_VMT))
+            {
+                return Ok(addresses.clone());
+            }
+        }
+        let needle = PLAYER_VMT.to_le_bytes();
+        let mut addresses = Vec::new();
+        let mut at = 0x10000usize;
+        while at < 0x7fff_0000_0000 {
+            let mut region: MemoryInfo = unsafe { mem::zeroed() };
+            if unsafe { VirtualQueryEx(process.0, at as *const c_void,
+                &mut region, mem::size_of::<MemoryInfo>()) } == 0 { break; }
+            let base = region.base as usize;
+            let next = base.saturating_add(region.region_size);
+            if next <= at { break; }
+            at = next;
+            if region.state != 0x1000 || region.kind != 0x20000
+                || region.protect & 0x101 != 0 || region.protect & 0x08 != 0
+            {
+                continue;
+            }
+            let mut offset = 0;
+            while offset < region.region_size {
+                let size = (1024 * 1024).min(region.region_size - offset);
+                let bytes = read(process, base + offset, size);
+                for (i, candidate) in bytes.chunks_exact(8).enumerate() {
+                    if candidate == needle {
+                        addresses.push(base + offset + i * 8);
+                    }
+                }
+                offset += size;
+            }
+        }
+        if addresses.is_empty() {
+            return Err("BEYOND native TlxPlayer instances not found".into());
+        }
+        addresses.sort_unstable();
+        addresses.dedup();
+        *cached = Some((pid, addresses.clone()));
+        Ok(addresses)
+    }
+
+    pub fn read_native_cue_playheads() -> Result<Vec<NativeCuePlayhead>, String> {
+        let pid = beyond_pid()?;
+        let handle = unsafe { OpenProcess(0x0410, 0, pid) };
+        if handle.is_null() {
+            return Err("Cannot read native BEYOND Cue Player memory".into());
+        }
+        let process = Process(handle);
+        let addresses = native_cue_player_addresses(&process, pid)?;
+        let mut result = Vec::new();
+        for address in addresses {
+            // This buffer covers all identified native Player fields atomically
+            // as one ReadProcessMemory request per instance.
+            let bytes = read(&process, address, 0x130);
+            if bytes.len() != 0x130
+                || bytes[..8] != PLAYER_VMT.to_le_bytes()
+            { continue; }
+            let active = u32::from_le_bytes(bytes[0xf8..0xfc].try_into().unwrap());
+            let id = u32::from_le_bytes(bytes[0x11c..0x120].try_into().unwrap());
+            if active != 1 || id == u32::MAX { continue; }
+            let seconds = f64::from_le_bytes(bytes[0x120..0x128].try_into().unwrap());
+            let beat_position = f64::from_le_bytes(bytes[0x128..0x130].try_into().unwrap());
+            if !seconds.is_finite() || seconds < 0.0 || seconds > 2_000_000.0
+                || !beat_position.is_finite() { continue; }
+            let page = (id >> 16) + 1;
+            let slot = (id & 0xffff) + 1;
+            if page == 0 || page > 100_000 || slot == 0 || slot > 256 { continue; }
+            result.push(NativeCuePlayhead {
+                page, slot, time_ms: (seconds * 1000.0).round() as u32,
+                beat_position,
+            });
+        }
+        Ok(result)
     }
 
     fn u64_at(process: &Process, address: usize) -> Option<u64> {
@@ -1031,4 +1142,5 @@ mod windows {
 pub use windows::{
     delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
     read_native_zone_mesh, save_native_workspace, set_native_cue_point,
+    read_native_cue_playheads,
 };

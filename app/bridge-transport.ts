@@ -745,7 +745,7 @@ export function startNativeCueAnimation(
     // The main control channel remains entirely independent.
     watchdog = setTimeout(() => {
       if (!stopped && inflight) ws?.close();
-    }, 3500);
+    }, requestNumber === 1 ? 9000 : 3500);
   };
   const connect = () => {
     if (stopped) return;
@@ -755,7 +755,9 @@ export function startNativeCueAnimation(
       ws.onmessage = (event) => {
         let packet: {
           type?: string; requestId?: string; page?: number; timeMs?: number;
-          images?: { slot: number; pngBase64: string; hash?: string }[]; error?: string;
+          images?: { slot: number; pngBase64: string; hash?: string }[];
+          playheads?: { page: number; slot: number; timeMs: number; beatPosition: number }[];
+          error?: string;
         };
         try { packet = JSON.parse(String(event.data)); } catch { return; }
         if (!packet.requestId?.startsWith("live-animation-")) return;
@@ -765,6 +767,13 @@ export function startNativeCueAnimation(
         if (packet.type === "nativeCueAnimatedPage" && packet.page === page && packet.images) {
           for (const image of packet.images) {
             if (image.hash) frameHashes.set(image.slot, image.hash);
+          }
+          // Exact native TlxPlayer time and BEYOND beat position, read
+          // directly from Windows BEYOND memory. No timeline extrapolation.
+          if (packet.playheads?.length) {
+            window.dispatchEvent(new CustomEvent("beyond-native-cue-playheads", {
+              detail: packet.playheads,
+            }));
           }
           if (packet.images.length > 0) {
             const frames = new Map(packet.images.map((item) => [item.slot, item.pngBase64]));

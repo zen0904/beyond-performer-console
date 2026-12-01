@@ -435,6 +435,7 @@ enum ServerPacket {
         page: u32,
         time_ms: u32,
         images: Vec<cue_mobo::NativeCueAnimatedImage>,
+        playheads: Vec<cue_memory::NativeCuePlayhead>,
     },
     NativeWorkspaceSaved {
         protocol: &'static str,
@@ -1781,16 +1782,30 @@ fn handle_packet(
         },
         ClientPacket::QueryNativeCueAnimatedPage {
             request_id, page, slots, time_ms, preview_slot, positions, known_hashes,
-        } => match cue_mobo::read_animated_page(
-            page, &slots, time_ms, preview_slot,
-            &positions.into_iter().map(|item| (item.slot, item.time_ms)).collect(),
-            &known_hashes.into_iter().map(|item| (item.slot, item.hash)).collect(),
-            beyond_host,
-        ) {
-            Ok(images) => Some(ServerPacket::NativeCueAnimatedPage {
-                protocol: PROTOCOL, request_id, page, time_ms, images,
-            }),
-            Err(error) => Some(error_packet(Some(request_id), error)),
+        } => {
+            // Prefer BEYOND's own per-Cue Player time over the old frontend
+            // estimated clock. If native memory is briefly unavailable, the
+            // existing estimated preview still operates.
+            let native = cue_memory::read_native_cue_playheads().unwrap_or_default();
+            let mut times: std::collections::HashMap<u32,u32> =
+                positions.into_iter().map(|item| (item.slot, item.time_ms)).collect();
+            for player in &native {
+                if player.page == page {
+                    times.insert(player.slot, player.time_ms);
+                }
+            }
+            match cue_mobo::read_animated_page(
+                page, &slots, time_ms, preview_slot, &times,
+                &known_hashes.into_iter().map(|item| (item.slot, item.hash)).collect(),
+                beyond_host,
+            ) {
+                Ok(images) => Some(ServerPacket::NativeCueAnimatedPage {
+                    protocol: PROTOCOL, request_id, page, time_ms, images,
+                    playheads: native.into_iter().filter(|p| p.page == page
+                        && slots.contains(&p.slot)).collect(),
+                }),
+                Err(error) => Some(error_packet(Some(request_id), error)),
+            }
         },
         ClientPacket::QueryNativeCueRawFrames { request_id, page, slot } => {
             match cue_memory::read_native_raw_cue(page, slot) {
