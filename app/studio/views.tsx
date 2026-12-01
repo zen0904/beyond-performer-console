@@ -633,19 +633,28 @@ export function ShapeEditor({ s, send, be }: P) {
   const push = (sh: ShapeObj[]) => send({ t: "setShapes", shapes: sh });
   const nid = () => Math.max(0, ...shapes.map((x) => x.id)) + 1;
   const norm = (e: { clientX: number; clientY: number }): Vec2 => {
-    const r = svg.current!.getBoundingClientRect();
-    return { x: ((e.clientX - r.left) / r.width) * 2.4 - 1.2, y: 1.2 - ((e.clientY - r.top) / r.height) * 2.4 };
+    // Map through the SVG's own CTM so preserveAspectRatio letterboxing is respected (viewBox coords, y flipped like ShapePath).
+    const el = svg.current!;
+    const m = el.getScreenCTM();
+    if (!m) {
+      const r = el.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width) * 2.4 - 1.2, y: 1.2 - ((e.clientY - r.top) / r.height) * 2.4 };
+    }
+    const pt = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+    return { x: pt.x, y: -pt.y };
   };
   const selected = shapes.filter((x) => sel.includes(x.id));
   const one = selected[0];
   const mod = (f: (o: ShapeObj) => ShapeObj) => push(shapes.map((o) => (sel.includes(o.id) ? f(o) : o)));
   const ptrs = useRef(new Map<number, Vec2>());
   const pinch = useRef<{ d0: number; a0: number; base: ShapeObj[] } | null>(null);
+  const emptyTap = useRef<{ id: number; start: Vec2 } | null>(null);
 
   const down = (e: PointerEvent<SVGSVGElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     const p = norm(e);
     ptrs.current.set(e.pointerId, p);
+    emptyTap.current = null;
     if (ptrs.current.size === 2 && sel.length) {
       const [a, b] = [...ptrs.current.values()];
       pinch.current = { d0: Math.hypot(a.x - b.x, a.y - b.y), a0: Math.atan2(b.y - a.y, b.x - a.x), base: selected };
@@ -658,11 +667,14 @@ export function ShapeEditor({ s, send, be }: P) {
       const ns = e.shiftKey ? [...new Set([...sel, id])] : sel.includes(id) ? sel : [id];
       setSel(ns);
       drag.current.set(e.pointerId, { start: p, base: shapes.filter((x) => ns.includes(x.id)) });
-    } else setSel([]);
+    } else if (ptrs.current.size === 1) emptyTap.current = { id: e.pointerId, start: p }; // A second finger can still join before clearing the selection
+    else emptyTap.current = null;
   };
   const move = (e: PointerEvent<SVGSVGElement>) => {
     if (!ptrs.current.has(e.pointerId)) return;
     const p = norm(e);
+    const tap = emptyTap.current;
+    if (tap?.id === e.pointerId && Math.hypot(p.x - tap.start.x, p.y - tap.start.y) > 0.03) emptyTap.current = null;
     ptrs.current.set(e.pointerId, p);
     if (pinch.current && ptrs.current.size === 2) {
       const [a, b] = [...ptrs.current.values()];
@@ -677,7 +689,13 @@ export function ShapeEditor({ s, send, be }: P) {
     const dx = p.x - d.start.x, dy = p.y - d.start.y;
     push(shapes.map((o) => { const b0 = d.base.find((x) => x.id === o.id); return b0 ? { ...o, x: b0.x + dx, y: b0.y + dy } : o; }));
   };
-  const up = (e: PointerEvent<SVGSVGElement>) => { ptrs.current.delete(e.pointerId); drag.current.delete(e.pointerId); if (ptrs.current.size < 2) pinch.current = null; };
+  const up = (e: PointerEvent<SVGSVGElement>) => {
+    if (e.type === "pointerup" && emptyTap.current?.id === e.pointerId) setSel([]);
+    if (emptyTap.current?.id === e.pointerId) emptyTap.current = null;
+    ptrs.current.delete(e.pointerId); drag.current.delete(e.pointerId);
+    if (ptrs.current.size < 2) pinch.current = null;
+    if (ptrs.current.size === 0) { drag.current.clear(); emptyTap.current = null; }
+  };
 
   const add = (kind: ShapeKind) => { const id = nid(); push([...shapes, { id, kind, x: 0, y: 0, sx: 0.4, sy: 0.4, rot: 0, color: "#2fd2e0" }]); setSel([id]); };
   const dup = () => { let id = nid(); const c = selected.map((o) => ({ ...o, id: id++, x: o.x + 0.1, y: o.y - 0.1 })); push([...shapes, ...c]); setSel(c.map((o) => o.id)); };
@@ -702,7 +720,7 @@ export function ShapeEditor({ s, send, be }: P) {
           <div className="seg">{SWATCH.map((c) => <button key={c} className="swatch" style={{ background: c }} onClick={() => mod((o) => ({ ...o, color: c }))} />)}</div>
           <CapBadge cap={cap(be, "shapeEditor")} />
         </div>
-        <svg ref={svg} className="frame-canvas" viewBox="-1.2 -1.2 2.4 2.4" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        <svg ref={svg} className="frame-canvas" viewBox="-1.2 -1.2 2.4 2.4" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onLostPointerCapture={up}>
           <rect x="-1" y="-1" width="2" height="2" className="frame-bounds" />
           <line x1="-1" x2="1" y1="0" y2="0" className="grid" /><line y1="-1" y2="1" x1="0" x2="0" className="grid" />
           {shapes.map((o) => <g key={o.id} data-shape={o.id}><ShapePath o={o} sel={sel.includes(o.id)} /></g>)}

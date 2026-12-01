@@ -241,7 +241,7 @@ button.st.out.on{background:var(--red);border-color:var(--red);color:#fff;box-sh
 .prop-col .seg{margin-bottom:4px}
 .prop-col .seg .btn{flex:1;padding:0 4px}
 .editor-main{display:flex;flex-direction:column;gap:6px;background:var(--panel);border-radius:var(--r);min-height:0;padding-bottom:6px;overflow:hidden}
-.frame-canvas{flex:1;min-height:0;width:100%;background:var(--cell)}
+.frame-canvas{flex:1;min-height:0;width:100%;background:var(--cell);touch-action:none;user-select:none;-webkit-user-select:none}
 .frame-canvas.small{height:100%;border-radius:var(--r)}
 .frame-bounds{fill:none;stroke:#1f252d;stroke-width:.01}
 .shape .bbox{fill:none;stroke:var(--pick);stroke-dasharray:4 3;stroke-width:1}
