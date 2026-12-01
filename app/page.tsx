@@ -931,8 +931,9 @@ export default function Home() {
 
   // One page-wide MoboLaser batch drives EVERY populated thumbnail.
   // Animation uses a separate Bridge WS, so Flash button traffic never waits.
-  // Header preview is the same native renderer at 256px, all other Cue
-  // buttons are 64px at the same sampled moment.
+  // Header preview and the physical Cue pads use the same native 64px
+  // render to preserve identical stroke thickness and brightness.
+  // The enlarged Cue inspector still retrieves 256px separately.
   const headerPreviewRef = useRef<number | null>(null);
   headerPreviewRef.current = topPreviewSlot ?? null;
   const shownSlots = nativeCue?.page === shownPage

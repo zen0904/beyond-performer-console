@@ -721,8 +721,9 @@ export function startNativeCueAnimation(
     const cursor = nowOnCueClock();
     const previewSlot = currentPreviewSlot();
     if (previewSlot !== lastPreviewSlot) {
-      // The header is rendered at 256px; normal Cue keys at 64px. Force
-      // a fresh frame for both when the inspected Cue changes.
+      // Keep cached images consistent when the inspected Cue changes.
+      // The small header and pads share the same 64px native render;
+      // the separate enlarged inspector continues using 256px.
       if (previewSlot !== null) frameHashes.delete(previewSlot);
       if (lastPreviewSlot !== null) frameHashes.delete(lastPreviewSlot);
       lastPreviewSlot = previewSlot;

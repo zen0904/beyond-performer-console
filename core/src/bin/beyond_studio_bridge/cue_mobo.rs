@@ -502,7 +502,7 @@ pub fn read_animated_page(
 
 fn fetch_animated_page(
     ws: &mut MoboSocket, page: u32, slots: &[u32], time_ms: u32,
-    preview_slot: Option<u32>, positions: &std::collections::HashMap<u32, u32>,
+    _preview_slot: Option<u32>, positions: &std::collections::HashMap<u32, u32>,
     known_hashes: &std::collections::HashMap<u32, String>,
 ) -> Result<Vec<NativeCueAnimatedImage>, String> {
     use std::collections::{BTreeMap, BTreeSet};
@@ -512,7 +512,13 @@ fn fetch_animated_page(
     // sent in one burst; one binary packet follows for every requested Cue.
     for &slot in &expected {
         request(ws, json!({
-            "Cmd":"cuethumb", "size":if preview_slot == Some(slot) {256} else {64},
+            // The top monitor is only ~83 CSS px tall. BEYOND paints the
+            // same 1-pixel laser stroke at both 64px and 256px; downscaling
+            // 256->83 makes animated strokes ~4x dimmer than the initial
+            // 64px Cue thumbnail. Render the entire live hardware grid at
+            // native 64px, including the top monitor. The fullscreen Cue
+            // inspector still requests its own 256px image separately.
+            "Cmd":"cuethumb", "size":64,
             "page":page_index, "cue":slot-1,
             "time":positions.get(&slot).copied().unwrap_or(time_ms),
             "backcolor":"$000000"
