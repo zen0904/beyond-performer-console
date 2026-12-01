@@ -149,6 +149,24 @@ enum ClientPacket {
         frame_index: u32,
         points: Vec<cue_memory::NativePoint>,
     },
+    UpdateNativeCueAnimation {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        #[serde(default)]
+        start_time_seconds: f32,
+        fps: f32,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default)]
+        bam: Option<BamMap>,
+        #[serde(default)]
+        safety: Option<SafetyGeometry>,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
     SaveNativeWorkspace {
         request_id: String,
     },
@@ -518,6 +536,14 @@ enum ServerPacket {
         page_name: String,
         cue_name: String,
         frames: Vec<cue_memory::NativeRawFrame>,
+    },
+    NativeCueAnimationUpdated {
+        protocol: &'static str,
+        request_id: String,
+        page: u32,
+        slot: u32,
+        frames_written: usize,
+        points_written: usize,
     },
     NativeCueThumbnails {
         protocol: &'static str,
@@ -1640,6 +1666,121 @@ fn serve_client(
     Ok(())
 }
 
+fn native_points_from_base(
+    base: &[beyond_studio_core::sdk::SdkImagePoint],
+    fx: &[FxNode],
+    bam: Option<&BamMap>,
+    safety: Option<&SafetyGeometry>,
+    time_seconds: f32,
+    bpm: f32,
+) -> Result<Vec<cue_memory::NativePoint>, String> {
+    let mut scan = beyond_studio_core::fx::apply_fx(base, fx, time_seconds, bpm)
+        .map_err(|e| e.to_string())?;
+    if let Some(bam) = bam {
+        beyond_studio_core::bam::apply_bam(&mut scan, bam)
+            .map_err(|e| e.to_string())?;
+    }
+    if let Some(safety) = safety {
+        beyond_studio_core::safety::apply_safety_geometry(&mut scan, safety)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(scan.into_iter().map(|p| {
+        let rgb = p.color & 0x00ff_ffff;
+        cue_memory::NativePoint {
+            // SDK coordinates use ±32767; native Pangolin 0x65 uses ±8000.
+            x: f64::from(p.x) / 4.096,
+            y: f64::from(p.y) / 4.096,
+            z: f64::from(p.z) / 4.096,
+            r: rgb as u8,
+            g: (rgb >> 8) as u8,
+            b: (rgb >> 16) as u8,
+            blanked: rgb == 0,
+        }
+    }).collect())
+}
+
+fn update_native_cue_animation(
+    page: u32, slot: u32, start_time_seconds: f32, fps: f32,
+    shapes: &[ShapeObj], fx: &[FxNode], bam: Option<&BamMap>,
+    safety: Option<&SafetyGeometry>, bpm: f32, frame: &FrameSettings,
+) -> Result<(usize, usize), String> {
+    if !fps.is_finite() || fps <= 0.0 || !start_time_seconds.is_finite() {
+        return Err("Native Cue animation sampling FPS/time invalid".into());
+    }
+    // Existing BEYOND TBoxEx frames are reused. No new Cue or frame is
+    // synthesized in its native object tree by this operation.
+    let existing = cue_memory::read_native_raw_cue(page, slot)?;
+    if existing.frames.is_empty() {
+        return Err("Native BEYOND Cue has no existing animation Frames".into());
+    }
+    if existing.frames.iter().any(|f|
+        f.format != 0x65 || f.point_count == 0 || f.points.len() != f.point_count as usize
+    ) {
+        return Err("Native Cue contains non-vector Frames; cannot bake animation".into());
+    }
+    let built = beyond_studio_core::framegen::build_frame(shapes, frame)
+        .map_err(|e| e.to_string())?;
+    // Build every time-sampled scan frame before changing original memory.
+    let generated = (0..existing.frames.len()).map(|i|
+        native_points_from_base(&built.points, fx, bam, safety,
+            start_time_seconds + i as f32 / fps, bpm)
+    ).collect::<Result<Vec<_>, _>>()?;
+    let mut written = 0usize;
+    let mut points_written = 0usize;
+    for (index, points) in generated.iter().enumerate() {
+        if let Err(e) = cue_memory::replace_native_cue_frame(
+            page, slot, index as u32 + 1, points.clone(),
+        ) {
+            let mut restore_errors = Vec::new();
+            for previous in (0..written).rev() {
+                if let Err(reason) = cue_memory::replace_native_cue_frame(
+                    page, slot, previous as u32 + 1,
+                    existing.frames[previous].points.clone(),
+                ) {
+                    restore_errors.push(format!("Frame {}: {}", previous + 1, reason));
+                }
+            }
+            return Err(format!("Native Cue Frame {} write failed: {}{}",
+                index + 1, e, if restore_errors.is_empty() { String::new() }
+                else { format!("; recovery failed: {}", restore_errors.join("; ")) }));
+        }
+        written += 1;
+        points_written += points.len();
+    }
+    // An ACK is not sufficient. Re-read the original running BEYOND Frame
+    // list and compare every sampled scan point in its native precision.
+    let verified = cue_memory::read_native_raw_cue(page, slot).and_then(|actual| {
+        for (frame_index, expected) in generated.iter().enumerate() {
+            let actual_frame = actual.frames.get(frame_index)
+                .ok_or_else(|| format!("BEYOND Frame {} missing", frame_index + 1))?;
+            if actual_frame.points.len() != expected.len() {
+                return Err(format!("BEYOND Frame {} point count mismatched", frame_index + 1));
+            }
+            for (point_index, (a, b)) in actual_frame.points.iter().zip(expected).enumerate() {
+                if (a.x-b.x).abs() > 0.25 || (a.y-b.y).abs() > 0.25 ||
+                    (a.z-b.z).abs() > 0.25 || a.r != b.r || a.g != b.g ||
+                    a.b != b.b || a.blanked != b.blanked {
+                    return Err(format!("BEYOND Frame {} point {} readback differs",
+                        frame_index + 1, point_index + 1));
+                }
+            }
+        }
+        Ok(())
+    });
+    if let Err(e) = verified {
+        let mut failed = Vec::new();
+        for (i, old) in existing.frames.iter().enumerate() {
+            if let Err(error) = cue_memory::replace_native_cue_frame(
+                page, slot, i as u32 + 1, old.points.clone(),
+            ) { failed.push(format!("{}: {}", i + 1, error)); }
+        }
+        return Err(format!("Native animation readback failed: {}{}",
+            e, if failed.is_empty() { String::new() }
+            else { format!("; recovery failed at Frames {}", failed.join(", ")) }));
+    }
+    Ok((written, points_written))
+}
+
 fn handle_packet(
     raw: &str,
     backend: &SharedBackend,
@@ -1904,31 +2045,9 @@ fn handle_packet(
             let result = (|| -> Result<usize, String> {
                 let built = beyond_studio_core::framegen::build_frame(&shapes, &frame)
                     .map_err(|e| e.to_string())?;
-                let mut scan = beyond_studio_core::fx::apply_fx(
-                    &built.points, &fx, time_seconds, bpm,
-                ).map_err(|e| e.to_string())?;
-                if let Some(bam) = bam.as_ref() {
-                    beyond_studio_core::bam::apply_bam(&mut scan, bam)
-                        .map_err(|e| e.to_string())?;
-                }
-                if let Some(safety) = safety.as_ref() {
-                    beyond_studio_core::safety::apply_safety_geometry(&mut scan, safety)
-                        .map_err(|e| e.to_string())?;
-                }
-                let points: Vec<cue_memory::NativePoint> = scan.into_iter().map(|p| {
-                    let rgb = p.color & 0x00ff_ffff;
-                    cue_memory::NativePoint {
-                        // SDK normalized coords use ±32767 while native
-                        // Pangolin 0x65 Frame coords use ±8000 (×4.096).
-                        x: f64::from(p.x) / 4.096,
-                        y: f64::from(p.y) / 4.096,
-                        z: f64::from(p.z) / 4.096,
-                        r: rgb as u8,
-                        g: (rgb >> 8) as u8,
-                        b: (rgb >> 16) as u8,
-                        blanked: rgb == 0,
-                    }
-                }).collect();
+                let points = native_points_from_base(
+                    &built.points, &fx, bam.as_ref(), safety.as_ref(), time_seconds, bpm,
+                )?;
                 let size = points.len();
                 cue_memory::replace_native_cue_frame(page, slot, frame_index, points)?;
                 Ok(size)
@@ -1940,6 +2059,18 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
+        ClientPacket::UpdateNativeCueAnimation {
+            request_id, page, slot, start_time_seconds, fps,
+            shapes, fx, bam, safety, bpm, frame,
+        } => match update_native_cue_animation(
+            page, slot, start_time_seconds, fps, &shapes, &fx,
+            bam.as_ref(), safety.as_ref(), bpm, &frame,
+        ) {
+            Ok((frames_written, points_written)) => Some(ServerPacket::NativeCueAnimationUpdated {
+                protocol: PROTOCOL, request_id, page, slot, frames_written, points_written,
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
         ClientPacket::ReplaceNativeCueFramePoints {
             request_id, page, slot, frame_index, points,
         } => match cue_memory::replace_native_cue_frame(page, slot, frame_index, points) {

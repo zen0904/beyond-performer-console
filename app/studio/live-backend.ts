@@ -1015,20 +1015,68 @@ export class LiveBackend implements Backend {
         }
         return;
       }
+      case "updateNativeCueAnimation": {
+        if (!this.state.shapes.length) throw new Error("Studio has no shapes to bake into the Cue");
+        try {
+          const written = await this.request("updateNativeCueAnimation", {
+            page: cmd.page, slot: cmd.slot,
+            startTimeSeconds: cmd.timeMs / 1000, fps: cmd.fps,
+            shapes: this.state.shapes, fx: this.state.fx,
+            frame: this.state.frame, bpm: 120,
+            // BEYOND applies its own projection Zone geometry, BAM and
+            // safety after a native Cue Frame is rendered. Do not bake them
+            // into source points and accidentally apply them twice.
+            bam: null, safety: null,
+          }, "nativeCueAnimationUpdated");
+          const total = Number(written.framesWritten);
+          if (!Number.isInteger(total) || total < 1) {
+            throw new Error("BEYOND returned no native animation Frames");
+          }
+          const readback = await this.request("queryNativeCueRawFrames", {
+            page: cmd.page, slot: cmd.slot,
+          }, "nativeCueRawFrames");
+          if (!Array.isArray(readback.frames) || readback.frames.length !== total) {
+            throw new Error("BEYOND original animation Frame count did not match update");
+          }
+          this.emit({ ...this.state,
+            nativeCueVectors: {
+              page: cmd.page, slot: cmd.slot,
+              frames: readback.frames as NativeCueVectorFrame[],
+            }, nativeCuePointError: undefined,
+          });
+          this.log("BEYOND Cue " + cmd.page + "." + cmd.slot +
+            " 原生動畫完成：" + total + " Frames，" + Number(written.pointsWritten) + " 掃描點");
+          try {
+            const image = await this.request("queryNativeCueFrame", {
+              page: cmd.page, slot: cmd.slot, timeMs: 0,
+            }, "nativeCueFrame");
+            if (typeof image.pngBase64 === "string") {
+              this.emit({ ...this.state, cues: this.state.cues.map(cue =>
+                cue.page === cmd.page && cue.slot === cmd.slot
+                  ? { ...cue, nativeThumbnail: "data:image/png;base64," + image.pngBase64 }
+                  : cue),
+              });
+            }
+          } catch (error) {
+            this.log("Native animation updated; thumbnail: " + (error as Error).message);
+          }
+        } catch (error) {
+          this.emit({ ...this.state, nativeCuePointError: (error as Error).message });
+        }
+        return;
+      }
       case "updateNativeCueFrame": {
         if (!this.state.shapes.length) throw new Error("Studio has no shapes to write into native Cue");
         try {
-          const selected = this.state.lasers.filter(l => this.state.selection.includes(l.id));
-          const zoneId = selected[0]?.zoneIds[0] ?? this.state.zones[0]?.id;
-          const zone = this.state.zones.find(z => z.id === zoneId);
           await this.request("updateNativeCueFrame", {
             page: cmd.page, slot: cmd.slot, frameIndex: cmd.frame,
             shapes: this.state.shapes, fx: this.state.fx,
             frame: this.state.frame, timeSeconds: cmd.timeMs / 1000,
             bpm: 120,
-            bam: this.state.safety.bam ? zone?.bam ?? null : null,
-            safety: { safeArea: this.state.safety.safeArea,
-              masks: this.state.safety.masks },
+            // BEYOND applies its own projection Zone geometry, BAM and
+            // safety after a native Cue Frame is rendered. Do not bake them
+            // into source points and accidentally apply them twice.
+            bam: null, safety: null,
           });
           const packet = await this.request("queryNativeCueRawFrames", {
             page: cmd.page, slot: cmd.slot,
