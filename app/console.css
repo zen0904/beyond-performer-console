@@ -1806,3 +1806,60 @@ body {
   position:absolute;inset:0;width:100%;height:100%;
   object-fit:contain;
 }
+
+
+/* Native Cue hardware window (not a photo card).
+   BEYOND thumbnails are black-backed PNGs. Screen blending keeps the actual
+   luminous laser strokes, while the black backing merges into the recessed
+   key window. The caption is silk-screen text instead of a blue pasted strip. */
+.grid1 .pad.native-cue,
+.grid2 .pad.native-cue{
+  position:relative;
+  overflow:hidden;
+  border:1px solid rgba(145,163,164,.69) !important;
+  border-radius:clamp(3px,.43vw,6px) !important;
+  background:linear-gradient(166deg,#a8bbb9 0%,#5d777d 24%,#19272d 45%,#0a1115 100%) !important;
+  box-shadow:inset 0 1px 1px #eaf6ef9c,inset 0 -2px 4px #000c,
+    0 1px 3px #0009 !important;
+}
+.grid1 .pad.native-cue::before,
+.grid2 .pad.native-cue::before{
+  content:"";position:absolute;inset:3%;
+  z-index:1;pointer-events:none;border:0 !important;border-radius:3px;
+  background:linear-gradient(175deg,rgba(27,43,47,.7),rgba(1,5,8,.97) 42%);
+  box-shadow:inset 0 1px 2px #b2dddf57,inset 0 -1px 4px #000 !important;
+}
+.grid1 .pad.native-cue::after,
+.grid2 .pad.native-cue::after{
+  content:"";position:absolute;z-index:3;inset:3%;
+  display:block !important;pointer-events:none;
+  background:linear-gradient(166deg,rgba(210,233,233,.14),transparent 24%,transparent 75%,rgba(111,148,153,.09)) !important;
+  border-radius:3px;box-shadow:none !important;
+}
+.grid1 .pad.native-cue .native-cue-image,
+.grid2 .pad.native-cue .native-cue-image{
+  z-index:2;top:4%;left:5%;width:90%;height:85%;
+  object-fit:contain;mix-blend-mode:screen;
+  image-rendering:auto;filter:none;opacity:1;
+}
+.grid1 .pad.native-cue>.native-cue-name,
+.grid2 .pad.native-cue>.native-cue-name{
+  position:absolute;z-index:4;top:auto !important;bottom:4%;left:5%;
+  width:90%;height:clamp(5px,.65vh,8px);padding:0 2px;
+  transform:none !important;white-space:nowrap;
+  color:#dbe9e7 !important;
+  background:linear-gradient(transparent,rgba(3,8,12,.6)) !important;
+  font:600 clamp(4px,.37vw,6.2px)/1.15 Arial,Helvetica,sans-serif !important;
+  text-align:center;text-overflow:ellipsis;overflow:hidden;
+  text-shadow:0 1px 2px #000d !important;
+  pointer-events:none;
+}
+.grid1 .pad.native-cue-playing,
+.grid2 .pad.native-cue-playing{
+  border-color:#65f4a0 !important;
+  box-shadow:inset 0 0 4px #5bff9599,0 0 5px #46f59a65 !important;
+}
+.grid1 .pad.native-cue-playing>.native-cue-name,
+.grid2 .pad.native-cue-playing>.native-cue-name{
+  color:#abffcf !important;background:rgba(1,28,16,.5) !important;
+}
