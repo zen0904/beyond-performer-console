@@ -822,77 +822,115 @@ function warp(g: ZoneGeometry, p: Vec2): Vec2 {
 
 // Renders BEYOND's actual free-form Mesh node coordinates, not Studio's
 // simplified local warp/mesh approximation. Native nodes use signed 16-bit XY.
-function NativeMeshPreview({ mesh, onPoint, onSelect, selected, large }: {
+function NativeMeshPreview({ mesh, onPoint, onPoints, onSelect, selected, large }: {
   mesh: { cols: number; rows: number; points: Vec2[] };
   onPoint?: (index: number, point: Vec2) => void;
+  onPoints?: (changes: { index: number; point: Vec2 }[]) => void;
   onSelect?: (index: number) => void;
   selected?: number;
   large?: boolean;
 }) {
   const { cols, rows } = mesh;
   const svg = useRef<SVGSVGElement>(null);
-  const pointer = useRef<{ id: number; index: number } | null>(null);
-  const pending = useRef<Vec2 | null>(null);
-  const [draft, setDraft] = useState<{ index: number; point: Vec2 } | null>(null);
+  const pointer = useRef<{ id: number; indices: number[]; start: Vec2; bases: Vec2[]; single: boolean } | null>(null);
+  const pending = useRef<{ index: number; point: Vec2 }[]>([]);
+  const [draft, setDraft] = useState<Record<number, Vec2>>({});
   if (cols < 2 || rows < 2 || mesh.points.length !== cols * rows) return null;
-  const points = mesh.points.map((p, index) => index === draft?.index ? draft.point : p);
+  const points = mesh.points.map((p, index) => draft[index] ?? p);
+  // SVG CTM respects preserveAspectRatio, unlike width/height calculations:
+  // the iPad canvas does not need to be a square for precise pointer input.
   const normalized = (e: PointerEvent<SVGSVGElement>): Vec2 => {
-    const rect = svg.current!.getBoundingClientRect();
-    return {
-      x: (((e.clientX - rect.left) / rect.width) * 2.3 - 1.15) * 32767,
-      y: (1.15 - ((e.clientY - rect.top) / rect.height) * 2.3) * 32767,
-    };
+    const element = svg.current!;
+    const origin = element.createSVGPoint();
+    origin.x = e.clientX;
+    origin.y = e.clientY;
+    const local = origin.matrixTransform(element.getScreenCTM()!.inverse());
+    return { x: local.x * 32767, y: -local.y * 32767 };
   };
+  const lines = [
+    ...Array.from({ length: rows }, (_, r) =>
+      Array.from({ length: cols }, (_, c) => r * cols + c)),
+    ...Array.from({ length: cols }, (_, c) =>
+      Array.from({ length: rows }, (_, r) => r * cols + c)),
+  ];
+  const toString = (i: number) => String(points[i].x / 32767) + "," + String(-points[i].y / 32767);
   const down = (e: PointerEvent<SVGSVGElement>) => {
-    if (!onPoint || !(e.target as Element).hasAttribute("data-native-node")) return;
-    const index = Number((e.target as Element).getAttribute("data-native-node"));
-    if (!Number.isInteger(index) || index < 0 || index >= points.length) return;
-    pointer.current = { id: e.pointerId, index };
-    pending.current = points[index];
-    onSelect?.(index);
+    if (!onPoint && !onPoints) return;
+    const element = e.target as Element;
+    const node = element.getAttribute("data-native-node");
+    const line = element.getAttribute("data-native-line");
+    const index = node !== null ? Number(node) : -1;
+    const lineIndex = line !== null ? Number(line) : -1;
+    const indices = Number.isInteger(index) && index >= 0 && index < points.length
+      ? [index] : lines[lineIndex] ?? [];
+    if (!indices.length) return;
+    e.preventDefault();
+    pointer.current = {
+      id: e.pointerId, indices, start: normalized(e),
+      bases: indices.map((i) => ({ ...mesh.points[i] })), single: index >= 0,
+    };
+    pending.current = [];
+    onSelect?.(indices[0]);
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const move = (e: PointerEvent<SVGSVGElement>) => {
-    if (pointer.current?.id !== e.pointerId) return;
-    const point = normalized(e);
-    pending.current = point;
-    setDraft({ index: pointer.current.index, point });
+    const active = pointer.current;
+    if (!active || active.id !== e.pointerId) return;
+    const current = normalized(e);
+    const clampNative = (value: number) => Math.max(-32767, Math.min(32768, value));
+    const delta = { x: current.x - active.start.x, y: current.y - active.start.y };
+    const changes = active.indices.map((index, i) => ({
+      index,
+      point: active.single
+        ? { x: clampNative(current.x), y: clampNative(current.y) }
+        : { x: clampNative(active.bases[i].x + delta.x), y: clampNative(active.bases[i].y + delta.y) },
+    }));
+    pending.current = changes;
+    setDraft(Object.fromEntries(changes.map((p) => [p.index, p.point])));
   };
   const up = (e: PointerEvent<SVGSVGElement>) => {
     const active = pointer.current;
     if (!active || active.id !== e.pointerId) return;
     pointer.current = null;
-    const point = pending.current;
-    pending.current = null;
-    setDraft(null);
-    if (point && e.type !== "pointercancel") {
-      const original = mesh.points[active.index];
-      if (Math.abs(point.x - original.x) > .01 ||
-          Math.abs(point.y - original.y) > .01) onPoint?.(active.index, point);
+    if (e.currentTarget.hasPointerCapture(e.pointerId))
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    const changed = pending.current.filter(({ index, point }) =>
+      Math.abs(point.x - mesh.points[index].x) > .01
+      || Math.abs(point.y - mesh.points[index].y) > .01);
+    pending.current = [];
+    setDraft({});
+    if (e.type !== "pointercancel" && changed.length) {
+      if (onPoints) onPoints(changed);
+      else for (const { index, point } of changed) onPoint?.(index, point);
     }
   };
-  const toString = (i: number) => String(points[i].x / 32767) + "," + String(-points[i].y / 32767);
-  const lines = [
-    ...Array.from({ length: rows }, (_, r) =>
-      Array.from({ length: cols }, (_, c) => toString(r * cols + c)).join(" ")),
-    ...Array.from({ length: cols }, (_, c) =>
-      Array.from({ length: rows }, (_, r) => toString(r * cols + c)).join(" ")),
-  ];
   return <svg ref={svg} viewBox="-1.15 -1.15 2.3 2.3"
     onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+    className={"native-mesh-svg" + (large ? " large" : "")}
     style={{
-      display: "block", width: "100%", maxWidth: large ? 540 : 340, aspectRatio: "1",
-      margin: "8px auto", background: "#080d17", border: "1px solid #384b59",
-      borderRadius: 6, touchAction: onPoint ? "none" : undefined,
+      display: "block", width: "100%", maxWidth: large ? 540 : 340,
+      height: large ? "100%" : undefined,
+      margin: "auto", background: "#080d17", border: "1px solid #384b59",
+      borderRadius: 6, touchAction: onPoint || onPoints ? "none" : undefined,
     }} aria-label={"BEYOND original " + cols + " by " + rows + " mesh"}>
     <rect x="-1" y="-1" width="2" height="2" fill="none"
-      stroke="#4f687a" strokeDasharray=".045,.045" strokeWidth=".008"/>
-    {lines.map((line, i) => <polyline key={i} points={line}
-      fill="none" stroke="#47b5bf" strokeWidth=".013" opacity=".85"/>)}
-    {points.map((pt, i) => <circle key={i} data-native-node={i}
-      cx={pt.x / 32767} cy={-pt.y / 32767}
-      r={selected === i ? .05 : .034} fill={selected === i ? "#ffffff" : "#b6fcf1"}
-      stroke={selected === i ? "#47b5bf" : "none"} strokeWidth=".012"/> )}
+      stroke="#4f687a" strokeDasharray=".045,.045" strokeWidth=".008" pointerEvents="none"/>
+    {lines.map((indices, i) => <polyline key={i}
+      points={indices.map(toString).join(" ")}
+      fill="none" stroke="#47b5bf" strokeWidth=".013" opacity=".85" pointerEvents="none"/>)}
+    {(onPoint || onPoints) && lines.map((indices, i) => <polyline key={"hit-"+i}
+      data-native-line={i} points={indices.map(toString).join(" ")}
+      fill="none" stroke="transparent" strokeWidth=".115"
+      pointerEvents="stroke" style={{ cursor: "move" }}/>)}
+    {points.map((pt, i) => <React.Fragment key={i}>
+      <circle cx={pt.x / 32767} cy={-pt.y / 32767}
+        r={selected === i ? .05 : .034} fill={selected === i ? "#ffffff" : "#b6fcf1"}
+        stroke={selected === i ? "#47b5bf" : "none"} strokeWidth=".012"
+        pointerEvents="none"/>
+      {(onPoint || onPoints) && <circle data-native-node={i}
+        cx={pt.x / 32767} cy={-pt.y / 32767}
+        r=".115" fill="transparent" style={{ cursor: "grab" }}/>}
+    </React.Fragment>)}
   </svg>;
 }
 
@@ -910,7 +948,7 @@ function NativeMeshEditor({ mesh, zone, send }: {
     t: "setZoneMeshNode", zone, col: index % mesh.cols,
     row: Math.floor(index / mesh.cols), x: next.x, y: next.y,
   });
-  return <div className="mesh">
+  return <div className="mesh native-mesh-editor">
     <div className="tool-title">BEYOND Original Free-form Mesh · {mesh.cols} × {mesh.rows}</div>
     <div className="seg">
       {([2, 3, 5, 9] as const).map(size =>
@@ -920,8 +958,11 @@ function NativeMeshEditor({ mesh, zone, send }: {
         </Btn>
       )}
     </div>
-    <NativeMeshPreview mesh={mesh} large selected={idx}
-      onSelect={setSelection} onPoint={write} />
+    <div className="native-mesh-canvas">
+      <NativeMeshPreview mesh={mesh} large selected={idx}
+        onSelect={setSelection} onPoint={write}
+        onPoints={(changes) => changes.forEach(({ index, point }) => write(index, point))} />
+    </div>
     <div className="mesh-ctrls">
       <div className="tool-title">
         Node ({idx % mesh.cols + 1}, {Math.floor(idx / mesh.cols) + 1})
@@ -948,7 +989,7 @@ function NativeMeshEditor({ mesh, zone, send }: {
         <Btn onClick={() => write(idx, { ...point, x: point.x + 81.9175 })}>▶</Btn>
         <span/><Btn onClick={() => write(idx, { ...point, y: point.y - 81.9175 })}>▼</Btn><span/>
       </div>
-      <p className="muted">Drag a point to edit the original BEYOND Mesh.
+      <p className="muted">Drag a point or any grid line to edit the actual BEYOND Mesh.
         Release to write the point and read its actual position back.</p>
     </div>
   </div>;
@@ -1308,8 +1349,8 @@ export function SafetyPage({ s, send, be }: P) {
         <div className="panel">
           <div className="tool-title">BAM / Audience <CapBadge cap={cap(be, "bam")} /></div>
           <div className="seg">
-            <Btn on={sf.bam} kind="warn" onClick={() => send({ t: "setSafety", patch: { bam: !sf.bam } })}>BAM {sf.bam ? "ON" : "OFF"}</Btn>
-            <Btn on={sf.audienceScanning} kind="danger" onClick={() => send({ t: "setSafety", patch: { audienceScanning: !sf.audienceScanning } })}>Audience scanning {sf.audienceScanning ? "ALLOWED" : "BLOCKED"}</Btn>
+            <Btn on={sf.bam} kind="warn" onClick={() => send({ t: "setSafety", patch: { bam: !sf.bam } })}>Studio Image BAM {sf.bam ? "ON" : "OFF"}</Btn>
+            <span className="muted" title="This hardware safety permission has no native setter in the current bridge">Audience scanning: 原廠安全設定尚未接通</span>
           </div>
           <div className="tool-title">Safe area / projection boundaries</div>
           <div className="encoders">
@@ -1397,7 +1438,7 @@ function BamEditor({ s, send }: { s: StudioState; send: (c: Command) => void }) 
   const paint = (i: number) => { if (cells[i] !== brush) { const n = cells.slice(); n[i] = brush; send({ t: "setZoneBam", zone: zid, cells: n }); } };
   return (
     <div className="panel bam">
-      <div className="tool-title">BAM — beam attenuation map</div>
+      <div className="tool-title">Studio SDK Image BAM (not BEYOND's native Zone BAM)</div>
       <div className="seg">{s.zones.map((x) => <Btn key={x.id} on={x.id === zid} onClick={() => setZid(x.id)}>Zone {x.id}</Btn>)}</div>
       <div className="bam-body">
         <div className="bam-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}

@@ -531,3 +531,55 @@ button.st.out.on{box-shadow:none}
 
 .fx-preview>.fx-real-preview{width:100%;height:100%;min-height:145px;object-fit:contain;background:#050608}
 .fx-preview-caption{font-size:.72em;color:var(--dim);padding:1px 10px}
+
+
+/* Touch-sized BEYOND Zone Mesh: one screen, no secondary vertical page. */
+.zone-page:has(.native-mesh-editor) .zone-main{overflow:hidden}
+.native-mesh-editor{
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(230px,290px);
+  grid-template-rows:auto auto minmax(0,1fr);height:100%;gap:5px;
+  overflow:hidden;min-height:0;align-content:stretch;
+}
+.native-mesh-editor>.tool-title,.native-mesh-editor>.seg{grid-column:1/-1}
+.native-mesh-editor>.seg{display:flex;gap:5px}
+.native-mesh-editor>.seg .btn{flex:1;min-width:0}
+.native-mesh-canvas{grid-column:1;grid-row:3;min-width:0;min-height:0;overflow:hidden;
+  display:flex;align-items:center;justify-content:center}
+.native-mesh-svg.large{max-width:100%;max-height:100%;aspect-ratio:1;flex:none}
+.native-mesh-editor>.mesh-ctrls{grid-column:2;grid-row:3;min-height:0;min-width:0;
+  overflow:hidden;gap:6px}
+.native-mesh-editor .mesh-ctrls .nudge{grid-template-columns:repeat(3,minmax(0,1fr));gap:3px}
+.native-mesh-editor .mesh-ctrls .nudge .btn{width:100%;height:34px}
+.native-mesh-editor .mesh-ctrls input{max-width:100%}
+.native-mesh-editor .mesh-ctrls .muted{margin:2px 0;font-size:.75em}
+.studio.touch .zone-page:has(.native-mesh-editor) .zone-list{overflow:hidden}
+@media(max-width:850px){
+ .native-mesh-editor{grid-template-columns:minmax(0,1fr) minmax(165px,215px)}
+}
+
+
+/* iPad Safety overview: the single BAM section no longer forces the whole
+   page to vertically scroll below the mask and audience panels. */
+.studio.touch .pagebody:has(.safety){overflow:hidden}
+.studio.touch .safety{
+ display:grid;grid-template-columns:minmax(0,1.08fr) minmax(0,.92fr);
+ grid-template-rows:auto minmax(0,1fr);overflow:hidden;min-height:0;
+}
+.studio.touch .safety-big{grid-column:1/-1;grid-row:1}
+.studio.touch .safety-big .big-safety{height:clamp(55px,8dvh,76px)}
+.studio.touch .safety-cols{grid-column:1;grid-row:2;display:flex;flex-direction:column;
+ min-height:0;overflow:hidden;gap:4px}
+.studio.touch .safety-cols>.panel:first-child{flex:0 0 auto;overflow:visible}
+.studio.touch .safety-cols>.panel:last-child{flex:1 1 0;min-height:0;overflow:auto}
+.studio.touch .safety-cols .encoders{grid-template-columns:repeat(2,minmax(0,1fr))}
+.studio.touch .safety-cols .encoder{height:47px}
+.studio.touch .safety>.bam{grid-column:2;grid-row:2;display:flex;flex-direction:column;
+ min-width:0;min-height:0;overflow:hidden}
+.studio.touch .safety>.bam .bam-body{display:flex;flex-direction:column;flex:1;min-height:0}
+.studio.touch .safety>.bam .bam-grid{flex:1;min-height:0;align-content:stretch}
+.studio.touch .safety>.bam .bam-cell{height:auto;min-height:0}
+.studio.touch .safety>.bam .bam-tools{display:flex;flex-direction:row;flex-wrap:wrap;
+ align-content:flex-start;align-items:center;width:100%;flex-shrink:0}
+.studio.touch .safety>.bam .bam-tools>.tool-title{width:100%}
+.studio.touch .safety>.bam .bam-tools>.btn{height:28px}
+.studio.touch .safety>.bam .bam-tools>.muted{font-size:.75em}

@@ -62,6 +62,12 @@ let nativeCueSpeed = 1;
 let nativeCuePaused = false;
 let bpmTapTimes: number[] = [];
 const commandPending = new Map<string, (accepted: boolean) => void>();
+// User touches must outrank low-priority Object Tree/Fx name sweeps on the
+// same native BEYOND Talk server.
+let liveControlPriorityUntil = 0;
+function prioritizeLiveControl() {
+  liveControlPriorityUntil = performance.now() + 350;
+}
 
 export function setActiveControlLayer(layer: Layer) {
   activeControlLayer = layer;
@@ -411,10 +417,17 @@ function enqueueTelemetry(packet: object) {
     telemetryTimer = null;
     const read = telemetryReady();
     if (!read) { telemetryQueue.length = 0; return; }
-    for (let i = 0; i < 4 && telemetryQueue.length; i++) {
+    const remainingPriority = liveControlPriorityUntil - performance.now();
+    if (remainingPriority > 0) {
+      telemetryTimer = setTimeout(drain, Math.min(remainingPriority, 120));
+      return;
+    }
+    // Smaller bursts prevent the 64-name FX sweep from occupying BEYOND's
+    // Talk command mutex in front of PageUp/Down or any live fader operation.
+    for (let i = 0; i < 2 && telemetryQueue.length; i++) {
       read.send(telemetryQueue.shift()!);
     }
-    if (telemetryQueue.length) telemetryTimer = setTimeout(drain, 16);
+    if (telemetryQueue.length) telemetryTimer = setTimeout(drain, 45);
   };
   // Accumulate all synchronous queries from the same read sweep before
   // dispatching the first four; otherwise each enqueue flushes immediately.
@@ -509,6 +522,7 @@ export function sendNativeCommand(
   op: string, args: unknown, onAck?: (accepted: boolean) => void,
 ): boolean {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  prioritizeLiveControl();
   const requestId = "performer-command-" + ++nativeRequestNumber;
   // The native PangoScript ACK arrives after RestartCue / CueDown was issued.
   // Use that event to reset the corresponding preview clock, including when
@@ -534,6 +548,7 @@ export function sendNativeCommand(
 
 export function sendNativeObject(property: string, value: number): boolean {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN || !Number.isFinite(value)) return false;
+  prioritizeLiveControl();
   socket.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "setObject",
     requestId: "performer-qshift-" + ++nativeRequestNumber,

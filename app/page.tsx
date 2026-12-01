@@ -1,6 +1,6 @@
 "use client";
 
-import React, { PointerEvent, useCallback, useEffect, useRef, useState } from "react";
+import React, { PointerEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ensureBridgeTransport,
   getControlFeedback,
@@ -55,12 +55,37 @@ function NativeCueArtwork({
   page: number; slot: number; src: string; name: string;
 }) {
   const ref = useRef<HTMLImageElement>(null);
+  const identity = useRef("");
+  const lastStaticSrc = useRef("");
   const received = useRef(false);
+  // React's src reconciliation used to overwrite an actively animated image
+  // with the page's first static thumbnail every time metadata was polled.
+  // Retain the previous bitmap until the NEXT page's thumbnail is decoded.
+  useLayoutEffect(() => {
+    const key = page + ":" + slot;
+    const sameCue = identity.current === key;
+    const srcChanged = lastStaticSrc.current !== src;
+    lastStaticSrc.current = src;
+    if (sameCue && (!srcChanged || received.current)) return;
+    identity.current = key;
+    if (!sameCue) received.current = false;
+    const element = ref.current;
+    if (!element) return;
+    if (!element.getAttribute("src")) {
+      element.src = src;
+      return;
+    }
+    const preload = new Image();
+    preload.src = src;
+    const swap = () => {
+      if (identity.current === key && !received.current && element.isConnected)
+        element.src = src;
+    };
+    if (preload.complete) swap();
+    else preload.onload = swap;
+    return () => { preload.onload = null; };
+  }, [page, slot, src]);
   useEffect(() => {
-    if (!received.current && ref.current) ref.current.src = src;
-  }, [src]);
-  useEffect(() => {
-    received.current = false;
     const handler = (event: Event) => {
       const batch = (event as CustomEvent<NativeCueAnimationBatch>).detail;
       if (batch.page !== page) return;
@@ -74,7 +99,7 @@ function NativeCueArtwork({
     return () => window.removeEventListener("beyond-native-cue-animation", handler);
   }, [page, slot]);
 
-  return <img className="native-cue-image" ref={ref} src={src} alt={name}
+  return <img className="native-cue-image" ref={ref} alt={name}
     draggable={false}/>;
 }
 
@@ -211,7 +236,7 @@ function Pad({
       onContextMenu={(e) => e.preventDefault()}
     >
       {cue ? <>
-        {cue.src ? <NativeCueArtwork key={cue.page + ":" + cue.slot}
+        {cue.src ? <NativeCueArtwork
           page={cue.page} slot={cue.slot} src={cue.src}
           name={cue.name || ("Cue " + cue.slot)}/> : null}
         <span className="native-cue-name">{cue.name || (cue.src ? "Cue " + cue.slot : "")}</span>
@@ -608,6 +633,9 @@ export default function Home() {
   const [secondaryGridMode, setSecondaryGridMode] = useState<number | null>(null);
   const shownPage = layer === 4 ? secondaryPage : cuePage;
   const [nativeCue, setNativeCue] = useState<NativeCuePage | null>(null);
+  const cuePageRef = useRef(1);
+  const pageTransition = useRef<{ target: number; started: number } | null>(null);
+  const prefetchPages = useRef<Set<number>>(new Set());
   const [fixedKeys, setFixedKeys] = useState<NativeCuePage | null>(null);
   const [playingCues, setPlayingCues] = useState<{ page: number; slot: number }[]>([]);
   const cueCache = useRef<Map<number, NativeCuePage>>(new Map());
@@ -674,6 +702,13 @@ export default function Home() {
       // Unlike localStorage, it also follows changes made in BEYOND and on other controllers.
       const index = (event as CustomEvent<{pageIndex:number}>).detail.pageIndex;
       const page = index + 1;
+      const pending = pageTransition.current;
+      // Native readback may still report the OLD page after Page Up/Down
+      // was accepted. Keep the new page visible until BEYOND catches up.
+      if (pending && pending.target !== page
+          && performance.now() - pending.started < 1800) return;
+      pageTransition.current = null;
+      cuePageRef.current = page;
       window.localStorage.setItem("beyondActivePage", String(page));
       setCuePage((current) => current === page ? current : page);
     };
@@ -723,18 +758,32 @@ export default function Home() {
 
   useEffect(() => {
     const saved = Number(window.localStorage.getItem("beyondActivePage") || "1");
-    if (Number.isInteger(saved) && saved >= 1) setCuePage(saved);
+    if (Number.isInteger(saved) && saved >= 1) {
+      cuePageRef.current = saved;
+      setCuePage(saved);
+    }
   }, []);
 
   useEffect(() => {
-    setNativeCue(cueCache.current.get(shownPage) ?? null);
+    // Retain the last rendered pad images until the destination page is
+    // available. Unmounting all 48 pads during every page read caused a
+    // flash of bare grey buttons on Safari.
+    setNativeCue((current) => cueCache.current.get(shownPage) ?? current);
     setPreviewSlot(null);
     setPreviewFrame(null);
     const onNativePage = (event: Event) => {
       const result = (event as CustomEvent<NativeCuePage>).detail;
-      if (result.page !== shownPage) return;
       cueCache.current.set(result.page, result);
+      if (result.page !== shownPage) return;
       setNativeCue(result);
+      // Prime adjacent pages AFTER the displayed page is ready so the next
+      // Page Up/Down usually has an immediate native thumbnail cache.
+      for (const next of [shownPage + 1, shownPage - 1]) {
+        if (next < 1 || next > result.pageCount
+            || cueCache.current.has(next) || prefetchPages.current.has(next)) continue;
+        prefetchPages.current.add(next);
+        window.setTimeout(() => queryNativeCuePage(next), next > shownPage ? 180 : 450);
+      }
       activePlayers.current = result.activePlayers;
       setPlayingCues((current) =>
         current.length === result.activePlayers.length
@@ -860,11 +909,11 @@ export default function Home() {
     }
     const fxButton = /^G2-([0-9]+)$/.exec(id);
     if (fxButton && layer === 1) {
-      // BEYOND FX names and current Master.Fx1-4 selections are authoritative.
+      // A slow Object Tree name read must never disable a physical QuickFX key.
       const index = Number(fxButton[1]) - 1;
       const line = Math.floor(index / 16);
       const cell = index % 16;
-      if (type === "controlDown" && fxNames[index]) {
+      if (type === "controlDown") {
         sendNativeObject("Master.Fx" + (line + 1),
           fxSelected[line] === cell ? -1 : cell);
       }
@@ -886,10 +935,12 @@ export default function Home() {
       return;
     }
     const cueButton = /^G1-(\d+)$/.exec(id);
-    if (cueButton && (layer === 1 || layer === 4) && nativeCue?.page === shownPage
-        && [1, 2, 3, 4].includes(shownMode ?? -1)) {
+    if (cueButton && (layer === 1 || layer === 4)) {
       const slot = Number(cueButton[1]);
-      if (nativeCue.cues.find((item) => item.slot === slot)?.empty !== false) return;
+      // The native Cue is addressable by page/slot even if metadata is still
+      // loading. Never let a slow thumbnail query disable the performer key.
+      if (nativeCue?.page === shownPage
+          && nativeCue.cues.find((item) => item.slot === slot)?.empty === true) return;
       if (type === "controlDown") {
         const action = shownMode === 4 ? "restart"
           : shownMode === 1 || shownMode === 2 ? "flashOn" : "toggle";
@@ -900,12 +951,31 @@ export default function Home() {
           return;
         }
       }
+      return;
     }
     if (id === "TOOL-4" || id === "TOOL-8") {
-      // BEYOND handles PageUp/Down by category. Never calculate a local page
-      // number and pretend BEYOND accepted it: its Grid.PageIndex is definitive.
       if (type === "controlDown") {
-        if (sendNativeCommand("navigatePage", id === "TOOL-8" ? "next" : "prev")) {
+        const direction = id === "TOOL-8" ? "next" : "prev";
+        if (layer === 1) {
+          const previous = cuePageRef.current;
+          const total = nativeCue?.pageCount || 0;
+          const target = total > 0
+            ? ((previous - 1 + (direction === "next" ? 1 : -1) + total) % total) + 1
+            : Math.max(1, previous + (direction === "next" ? 1 : -1));
+          if (sendNativeCommand("navigatePage", direction, (accepted) => {
+            if (!accepted && pageTransition.current?.target === target) {
+              pageTransition.current = null;
+              cuePageRef.current = previous;
+              setCuePage(previous);
+            }
+          })) {
+            pageTransition.current = { target, started: performance.now() };
+            cuePageRef.current = target;
+            setCuePage(target);
+            nativePagePointers.current.add(pointerId);
+            return;
+          }
+        } else if (sendNativeCommand("navigatePage", direction)) {
           nativePagePointers.current.add(pointerId);
           return;
         }
@@ -924,9 +994,11 @@ export default function Home() {
   const selectedPreviewCue = nativeCue?.cues.find((cue) => cue.slot === previewSlot);
   // This is a BEYOND-rendered Cue preview, not a simulated composite projector feed.
   const activePageCues = playingCues.filter((item) => item.page === shownPage);
-  const topPreviewSlot = activePageCues[0]?.slot ?? previewSlots[0];
+  // No active native TlxPlayer means black/empty output. Never substitute
+  // the first Cue of a page merely because that slot contains artwork.
+  const topPreviewSlot = activePageCues[0]?.slot;
   const topPreviewCue = nativeCue?.cues.find((cue) => cue.slot === topPreviewSlot);
-  const topPreviewSrc = topPreviewSlot !== undefined
+  const topPreviewSrc = topPreviewSlot !== undefined && nativeCue?.page === shownPage
     ? cueImages.get(topPreviewSlot) : undefined;
 
   // One page-wide MoboLaser batch drives EVERY populated thumbnail.
@@ -982,17 +1054,17 @@ export default function Home() {
           </div>
           <button type="button" className="live-cue-monitor"
             title="點一下放大檢視 BEYOND Cue 原生影格"
-            disabled={(layer !== 1 && layer !== 4) || !topPreviewSrc}
+            disabled={(layer !== 1 && layer !== 4) || !topPreviewSrc || !activePageCues.length}
             onClick={openPreview}>
             {topPreviewSrc
-              ? <NativeCueArtwork key={"preview:" + shownPage + ":" + topPreviewSlot}
+              ? <NativeCueArtwork
                   page={shownPage} slot={topPreviewSlot!} src={topPreviewSrc}
                   name={topPreviewCue?.name ?? "Cue 預覽"}/>
               : <span className="live-cue-monitor-empty">CUE PREVIEW</span>}
             <span className="live-cue-monitor-caption">
               {activePageCues.length
                 ? "播放中 · " + (topPreviewCue?.name || "Cue " + topPreviewSlot)
-                : topPreviewSrc ? "Cue " + topPreviewSlot + " · 未播放" : "沒有 Cue 畫面"}
+                : "沒有播放中的 Cue"}
             </span>
           </button>
         </div>
