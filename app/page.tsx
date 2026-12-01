@@ -100,18 +100,6 @@ function Pad({
     : nativeFxActive !== undefined ? nativeFxActive || isPressed
     : active || isPressed || (!feedbackKnown && latched);
 
-  const fallbackFeedbackColor =
-    id === "MASTER-2" || id === "MASTER-4"
-      ? "#ff2448"
-      : id === "MASTER-3"
-        ? "#ffb020"
-        : feedbackState === "focused"
-          ? "#d9e2ff"
-          : feedbackState === "used"
-            ? "#718096"
-            : "#f2f2ea";
-
-  const beyondColor = feedback?.color || fallbackFeedbackColor;
   const className = [
     "pad",
     localActive ? "is-active" : "",
@@ -127,14 +115,20 @@ function Pad({
     .filter(Boolean)
     .join(" ");
 
-  const feedbackStyle = feedbackVisible
-    ? ({
-        "--beyond-color": beyondColor,
-        "--feedback-color": beyondColor,
-      } as React.CSSProperties)
-    : undefined;
-
   const fxSwatch = fxSwatchColor(nativeFxName);
+  const stateColor = fxSwatch
+    ?? (nativeFxName !== undefined ? "#af9dee" : feedback?.color)
+    ?? (id === "MASTER-2" ? "#f65c68"
+      : id === "MASTER-3" ? "#ffbd57"
+      : id === "MASTER-4" ? "#65df87" : "#73e5a0");
+  const feedbackStyle = {
+    "--state-color": stateColor,
+    ...(fxSwatch ? { "--fx-color": fxSwatch } : {}),
+    ...(feedbackVisible ? {
+      "--beyond-color": stateColor,
+      "--feedback-color": stateColor,
+    } : {}),
+  } as React.CSSProperties;
   const shownLabel =
     id === "MASTER-2"
       ? feedbackKnown && feedbackActive ? "BLACKOUT ON" : "Blackout"
@@ -891,6 +885,27 @@ export default function Home() {
   const playingSlots = new Set(playingCues.filter((item) => item.page === shownPage).map((item) => item.slot));
   const previewSlots = nativeCue?.cues.filter((cue) => !cue.empty).map((cue) => cue.slot) ?? [];
   const selectedPreviewCue = nativeCue?.cues.find((cue) => cue.slot === previewSlot);
+  // This is a BEYOND-rendered Cue preview, not a simulated composite projector feed.
+  const activePageCues = playingCues.filter((item) => item.page === shownPage);
+  const topPreviewSlot = activePageCues[0]?.slot ?? previewSlots[0];
+  const topPreviewCue = nativeCue?.cues.find((cue) => cue.slot === topPreviewSlot);
+  const topPreviewSrc = topPreviewSlot !== undefined
+    ? animatedFrames[topPreviewSlot] ?? cueImages.get(topPreviewSlot)
+    : undefined;
+
+  // The compact header monitor requests one native 256px frame for an idle
+  // Cue, reusing the same Rust bridge already used by the Cue inspector.
+  // Active Cues use the existing animation frame stream instead.
+  useEffect(() => {
+    if (topPreviewSlot === undefined || (layer !== 1 && layer !== 4)
+        || activePageCues.length !== 0) return;
+    const timer = window.setInterval(() => {
+      if (queryNativeCueFrame(shownPage, topPreviewSlot, 0)) {
+        window.clearInterval(timer);
+      }
+    }, 350);
+    return () => window.clearInterval(timer);
+  }, [shownPage, topPreviewSlot, layer, activePageCues.length]);
   const openPreview = () => {
     const first = playingCues.find((item) => item.page === shownPage)?.slot
       ?? previewSlots[0];
@@ -911,18 +926,22 @@ export default function Home() {
         <div className="console-brand" aria-label="BEYOND Performer Console">
           <div className="console-brand-mark">
             <strong>BEYOND</strong>
-            <span>PERFORMER CONSOLE</span>
+            <a className="studio-compact-key" href="./studio.html?layout=touch"
+              title="切換至 Studio 編輯模式">STUDIO</a>
           </div>
-          <div className="console-mode-actions" aria-label="介面模式">
-            <a className="console-mode-key" href="./studio.html?layout=touch" title="前往 Studio 編輯">
-              STUDIO
-            </a>
-            <button className="console-mode-key" type="button" title="放大預覽 BEYOND 原生 Cue"
-              disabled={(layer !== 1 && layer !== 4) || !nativeCue || previewSlots.length === 0}
-              onClick={openPreview}>
-              預覽
-            </button>
-          </div>
+          <button type="button" className="live-cue-monitor"
+            title="點一下放大檢視 BEYOND Cue 原生影格"
+            disabled={(layer !== 1 && layer !== 4) || !topPreviewSrc}
+            onClick={openPreview}>
+            {topPreviewSrc
+              ? <img src={topPreviewSrc} alt={topPreviewCue?.name ?? "Cue 預覽"} draggable={false}/>
+              : <span className="live-cue-monitor-empty">CUE PREVIEW</span>}
+            <span className="live-cue-monitor-caption">
+              {activePageCues.length
+                ? "播放中 · " + (topPreviewCue?.name || "Cue " + topPreviewSlot)
+                : topPreviewSrc ? "Cue " + topPreviewSlot + " · 未播放" : "沒有 Cue 畫面"}
+            </span>
+          </button>
         </div>
         <div className="aux-encoders">
           <div className="caption" title={AUX_ENCODER_LEGEND[layer]}>AUX ENCODERS</div>

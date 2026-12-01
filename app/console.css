@@ -1664,3 +1664,145 @@ body {
 .pad[data-control-id="MASTER-3"][data-native-status="off"]:not(.is-active){
   background:linear-gradient(155deg,rgba(250,215,145,.27),rgba(149,114,60,.24)) !important;
 }
+
+
+/* Live header: compact Studio below BEYOND, actual native Cue preview in free space. */
+.console-brand{
+  display:flex;flex-direction:row;align-items:stretch;justify-content:flex-start;
+  gap:clamp(6px,.7vw,10px);padding:0 clamp(2px,.35vw,6px) 0 0;
+}
+.console-brand-mark{
+  flex:0 0 auto;min-width:0;display:flex;flex-direction:column;
+  justify-content:flex-start;align-items:flex-start;gap:clamp(7px,.85vh,10px);
+  padding-top:clamp(2px,.4vh,5px);
+}
+.console-brand-mark strong{
+  color:#8bcfff;font:italic 900 clamp(17px,1.85vw,28px)/1 Arial,Helvetica,sans-serif;
+  letter-spacing:.02em;text-shadow:0 1px 0 #304862,0 0 6px #248dcb55;
+}
+.studio-compact-key{
+  display:flex;align-items:center;justify-content:center;
+  height:clamp(18px,2.45vh,25px);width:clamp(53px,5.5vw,76px);
+  border:1px solid rgba(186,214,214,.28);border-radius:4px;
+  color:#a7c9c9;background:linear-gradient(145deg,rgba(175,204,211,.17),rgba(61,88,98,.23));
+  box-shadow:inset 0 1px 1px #fff3,0 1px 2px #0006;
+  text-decoration:none;font:700 clamp(7px,.62vw,9px)/1 Arial,Helvetica,sans-serif;
+  letter-spacing:.065em;touch-action:manipulation !important;
+}
+.studio-compact-key:active{background:rgba(113,183,165,.3)}
+.live-cue-monitor{
+  display:flex;position:relative;flex:1 1 0;min-width:0;align-self:stretch;
+  margin:clamp(2px,.35vh,4px) 0;
+  padding:0;overflow:hidden;border-radius:4px;
+  border:1px solid #4b6263;background:#010505;
+  box-shadow:inset 0 0 0 1px #182c30,0 1px 4px #000a;
+  cursor:pointer;touch-action:manipulation !important;
+}
+.live-cue-monitor img{width:100%;height:100%;object-fit:contain;display:block;pointer-events:none}
+.live-cue-monitor-caption{
+  position:absolute;bottom:0;left:0;right:0;padding:2px 4px;
+  color:#d9f2ef;background:linear-gradient(transparent,rgba(0,0,0,.88));
+  font:600 clamp(6px,.55vw,9px)/1.3 Arial,Helvetica,sans-serif;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
+}
+.live-cue-monitor-empty{
+  position:absolute;inset:0;display:grid;place-items:center;
+  color:#4b686e;font:700 clamp(8px,.75vw,12px)/1 Arial,Helvetica,sans-serif;
+  letter-spacing:.15em;
+}
+.live-cue-monitor:disabled{cursor:default;opacity:.72}
+/* Original-style keycaps: light silver with restrained translucency, not white
+   milk glass and not the previous dark cyan controls. */
+.pad:not(.native-cue):not(.is-active):not(.beyond-active){
+  border:1px solid rgba(214,225,220,.64) !important;
+  border-radius:clamp(3px,.34vw,5px);
+  background:linear-gradient(160deg,
+    rgba(229,235,230,.73),rgba(191,206,201,.61) 47%,rgba(128,152,153,.48)) !important;
+  box-shadow:inset 0 1px 1px #fff7,inset 0 -2px 4px #25373d38,
+    0 1px 3px #000a !important;
+}
+.pad:not(.native-cue):not(.is-active):not(.beyond-active)::after{
+  inset:6%;border-radius:3px;opacity:1 !important;
+  background:linear-gradient(175deg,rgba(255,255,252,.38),rgba(161,192,195,.11)) !important;
+  box-shadow:inset 0 1px 1px #fff6,inset 0 -1px 2px #2d4e5540 !important;
+}
+.pad:not(.native-cue):not(.is-active):not(.beyond-active)>span{
+  color:#233035 !important;text-shadow:0 1px 1px #fff6;
+}
+/* Original colored key regions stay pastel but are not painted solid. */
+.grid2 .pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active){
+  background:linear-gradient(150deg,
+    color-mix(in srgb,var(--idle-hardware),transparent 33%),
+    color-mix(in srgb,var(--idle-hardware),#607879 39%)) !important;
+}
+.grid2 .pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active)::after{
+  background:linear-gradient(155deg,
+    color-mix(in srgb,var(--idle-hardware),transparent 54%),
+    color-mix(in srgb,var(--idle-hardware),transparent 78%)) !important;
+}
+/* A native FX swatch remains fully saturated, with the same metallic soft cap. */
+.grid2 .pad.native-fx-populated:not(.native-fx-playing){
+  background:linear-gradient(155deg,rgba(217,227,223,.75),rgba(124,148,149,.51)) !important;
+  border-color:#a6b8b7b8 !important;
+  box-shadow:inset 0 1px 2px #fff8,inset 0 -2px 4px #2444473a,0 1px 3px #0009 !important;
+}
+.grid2 .pad.native-fx-populated:not(.native-fx-playing)>span{
+  color:#1d3135 !important;text-shadow:0 1px 1px #fff7 !important;
+}
+.grid2 .pad.native-fx-populated>.native-fx-color-swatch{
+  border:1px solid rgba(245,248,243,.86);
+  box-shadow:inset 0 1px 2px #fff6,0 0 6px color-mix(in srgb,var(--fx-color,#eee),transparent 45%) !important;
+}
+/* Every lit pad uses its own BEYOND/FX semantic color; never blanket green. */
+.pad.is-active:not(.native-cue),
+.pad.beyond-active:not(.native-cue){
+  transform:none !important;filter:none !important;
+  background:linear-gradient(155deg,
+    color-mix(in srgb,var(--state-color),#d4e0dc 45%),
+    color-mix(in srgb,var(--state-color),#345158 50%)) !important;
+  border-color:color-mix(in srgb,var(--state-color),#fff 26%) !important;
+  box-shadow:inset 0 0 15px color-mix(in srgb,var(--state-color),transparent 17%),
+    inset 0 1px 2px #fff8,0 1px 3px #0009 !important;
+}
+.pad.is-active:not(.native-cue)::after,
+.pad.beyond-active:not(.native-cue)::after{
+  background:linear-gradient(165deg,
+    color-mix(in srgb,var(--state-color),#fff 38%),
+    color-mix(in srgb,var(--state-color),#213943 26%)) !important;
+  box-shadow:inset 0 0 11px var(--state-color),inset 0 1px 2px #fff7 !important;
+}
+.pad.is-active:not(.native-cue)>span,
+.pad.beyond-active:not(.native-cue)>span{
+  color:#102626 !important;
+  text-shadow:0 1px 1px #fff9 !important;
+}
+.grid2 .pad.native-fx-populated.native-fx-playing{
+  border:2px solid var(--state-color) !important;
+  background:linear-gradient(160deg,
+    color-mix(in srgb,var(--state-color),#dce9e5 65%),
+    color-mix(in srgb,var(--state-color),#36505c 52%)) !important;
+  box-shadow:inset 0 0 16px color-mix(in srgb,var(--state-color),transparent 25%) !important;
+}
+/* Clearly separate hardware statuses. */
+.pad[data-control-id="MASTER-2"].beyond-active{--state-color:#ef6270}
+.pad[data-control-id="MASTER-3"].beyond-active{--state-color:#f6bf58}
+.pad[data-control-id="MASTER-4"].beyond-active{--state-color:#6ce692}
+.pad[data-control-id="MASTER-4"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(165deg,rgba(235,171,177,.67),rgba(173,83,93,.53)) !important;
+}
+
+
+/* Keep native preview image from inflating the physical top band. */
+.top-row {min-height:0;max-height:100%;overflow:hidden}
+.console-brand,.aux-encoders,.master{
+  height:100%;min-height:0;max-height:100%;overflow:hidden;
+}
+.console-brand-mark{height:100%;min-height:0}
+.live-cue-monitor{
+  position:relative;height:calc(100% - 6px);min-height:0;max-height:100%;
+  flex:1 1 0;overflow:hidden;
+}
+.live-cue-monitor img{
+  position:absolute;inset:0;width:100%;height:100%;
+  object-fit:contain;
+}
