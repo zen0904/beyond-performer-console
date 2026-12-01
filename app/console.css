@@ -1122,3 +1122,395 @@ body {
   aspect-ratio:2.1 !important;
 }
 .grid2 .pad.native-cue > .native-cue-name{font-size:clamp(4.5px,.35vw,6px) !important}
+
+
+/* 2026-12-01 — whole-surface reconstruction from Pangolin's front photograph.
+   Relative axes: top/master 11%, pad zone 44%, FX/CC/AUX/tools 16%,
+   encoder banks 11%, faders 18%. Keep the same control IDs and data sources. */
+.surface{
+  grid-template-rows:minmax(0,11fr) minmax(0,44fr) minmax(0,16fr)
+    minmax(0,11fr) minmax(0,18fr);
+  gap:clamp(3px,.45vh,6px);
+}
+.top-row{
+  grid-template-columns:minmax(0,32fr) minmax(0,32fr) minmax(0,36fr);
+  column-gap:clamp(4px,.65vw,10px);
+}
+.console-brand{
+  justify-content:center;
+  padding-top:0;
+}
+.console-brand strong{
+  font-size:clamp(18px,2.2vw,34px);
+}
+.master{
+  gap:clamp(3px,.55vw,9px);
+  padding-top:clamp(10px,1.3vh,16px);
+  align-items:center;
+  justify-items:center;
+}
+.master>.pad{
+  width:min(74%,8.5vh);
+  max-width:105px;
+  height:auto;
+  aspect-ratio:1.08;
+  align-self:center;
+  justify-self:center;
+}
+.master>.pad>span{
+  max-width:94%;
+  white-space:normal;
+  text-align:center;
+  font-size:clamp(6px,.62vw,10px) !important;
+  line-height:1.1;
+}
+.aux-encoders{
+  padding-top:clamp(23px,2.6vh,33px);
+  align-items:center;
+  gap:clamp(2px,.35vw,6px);
+}
+.aux-encoders .enc-touch{width:min(79%,8.3vh) !important}
+.console-mode-actions{
+  top:1px;
+  left:27%;
+  right:15%;
+  gap:clamp(4px,.45vw,7px);
+}
+.console-mode-key{
+  height:clamp(20px,2.6vh,30px);
+  max-width:none;
+  font-size:clamp(7px,.63vw,10px);
+  box-shadow:inset 0 1px 0 #fff7,0 2px 4px #000c;
+}
+.grid-row{
+  grid-template-columns:minmax(0,32fr) minmax(0,68fr);
+  column-gap:clamp(5px,.72vw,12px);
+  min-height:0;
+}
+.grid-block{padding-top:clamp(11px,1.4vh,17px);min-height:0}
+.grid2{
+  gap:clamp(4px,.55vw,9px);
+  justify-items:center;
+  align-items:center;
+}
+.grid2>.pad{
+  width:86%;
+  height:86%;
+  aspect-ratio:1;
+  justify-self:center;
+  align-self:center;
+  border-radius:3px;
+}
+.console-right-grid{
+  display:grid;
+  grid-template-rows:minmax(0,3fr) minmax(0,1fr);
+  row-gap:clamp(3px,.45vh,7px);
+  min-width:0;
+  min-height:0;
+}
+.right-cue-block{height:100%;min-height:0}
+.grid1{
+  gap:clamp(3px,.5vh,9px) clamp(7px,1.25vw,20px);
+  align-items:center;
+  justify-items:center;
+}
+.grid1>.pad{
+  width:88%;
+  height:91%;
+  align-self:center;
+  justify-self:center;
+  border-radius:3px;
+}
+.console-layer-bpm{
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:clamp(4px,.9vw,15px);
+  min-width:0;
+  min-height:0;
+  overflow:hidden;
+}
+.console-layer-bpm .layers,.console-layer-bpm .bpm{
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  gap:clamp(3px,.55vw,8px);
+  align-items:center;
+  justify-items:center;
+  min-height:0;
+}
+.console-layer-bpm .named-key{
+  grid-template-rows:auto minmax(0,1fr) auto;
+  gap:1px;
+  width:100%;
+  min-height:0;
+}
+.console-layer-bpm .named-key>.pad{
+  width:min(68%,7.4vh);
+  height:auto;
+  max-width:68px;
+  aspect-ratio:1;
+  align-self:center;
+  justify-self:center;
+}
+.console-layer-bpm .named-key>span,
+.console-layer-bpm .named-key>small{
+  font-size:clamp(6px,.57vw,9px) !important;
+  line-height:1.05;
+  max-width:100%;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.console-control-band{
+  display:grid;
+  grid-template-columns:minmax(0,32fr) minmax(0,68fr);
+  column-gap:clamp(5px,.72vw,12px);
+  min-height:0;
+  overflow:hidden;
+}
+.console-left-controls{
+  display:grid;
+  grid-template-rows:minmax(0,44fr) minmax(0,56fr);
+  gap:clamp(1px,.3vh,4px);
+  min-height:0;
+}
+.console-left-controls .fx-channels{
+  height:100%;
+  gap:clamp(3px,.55vw,8px);
+  min-height:0;
+}
+.console-left-controls .subgroup{
+  padding-top:clamp(7px,.9vh,13px);
+  min-height:0;
+}
+.console-left-controls .four-knobs{
+  min-height:0;
+  align-items:center;
+}
+.console-left-controls .enc-touch{
+  width:min(74%,6.1vh) !important;
+}
+.console-left-controls .cc-buttons{
+  display:grid;
+  grid-template-columns:repeat(4,minmax(0,1fr));
+  height:100%;
+  min-height:0;
+  justify-items:center;
+  gap:clamp(3px,.75vw,12px) !important;
+  padding:0 clamp(2px,.55vw,8px) !important;
+}
+.console-left-controls .cc-buttons .named-key.cc{
+  height:100%;
+  width:100%;
+  justify-items:center;
+}
+.console-left-controls .cc-buttons .named-key.cc>.pad{
+  width:min(58%,9vh) !important;
+  max-width:76px;
+  aspect-ratio:1 !important;
+  align-self:center;
+}
+.console-left-controls .cc-buttons .named-key.cc>span{
+  font-size:clamp(6px,.6vw,10px) !important;
+}
+.console-right-controls{
+  display:grid;
+  grid-template-columns:minmax(0,44fr) minmax(0,56fr);
+  gap:clamp(4px,.8vw,12px);
+  min-height:0;
+  overflow:visible;
+}
+.console-right-controls .aux-buttons{
+  transform:none !important;
+  align-self:start;
+  align-content:start !important;
+  grid-template-columns:repeat(8,minmax(0,1fr)) !important;
+  grid-template-rows:repeat(2,minmax(0,1fr)) !important;
+  gap:clamp(3px,.44vw,7px) !important;
+  padding-top:clamp(15px,1.6vh,23px) !important;
+  padding-inline:0 !important;
+  min-width:0;
+  min-height:0;
+}
+.console-right-controls .aux-buttons>.pad{
+  width:min(84%,4.4vh) !important;
+  height:auto !important;
+  max-width:46px !important;
+  min-width:0 !important;
+  aspect-ratio:1 !important;
+}
+.console-right-controls .aux-buttons .caption{
+  white-space:nowrap;
+  max-width:100%;
+  font-size:clamp(6px,.53vw,9px) !important;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.console-right-controls .content-tools{
+  display:grid !important;
+  grid-template-columns:repeat(4,minmax(0,1fr)) !important;
+  grid-template-rows:repeat(2,minmax(0,1fr)) !important;
+  gap:clamp(3px,.5vh,7px) clamp(3px,.55vw,9px) !important;
+  padding:0 !important;
+  min-width:0;
+  min-height:0;
+}
+.console-right-controls .tool-key{
+  grid-template-rows:auto minmax(0,1fr) !important;
+  gap:clamp(1px,.3vh,4px) !important;
+  place-items:stretch !important;
+}
+.console-right-controls .tool-key>.pad{
+  width:91% !important;
+  height:clamp(19px,3.8vh,47px) !important;
+  max-height:47px !important;
+  min-height:19px !important;
+  aspect-ratio:auto !important;
+  justify-self:center !important;
+  align-self:center !important;
+}
+.console-right-controls .tool-key>span{
+  font-size:clamp(6px,.53vw,9px) !important;
+  line-height:1.1 !important;
+}
+.row-encoder-banks,.fader-row{
+  grid-template-columns:minmax(0,32fr) minmax(0,68fr);
+  column-gap:clamp(5px,.72vw,12px);
+  min-height:0;
+}
+.qshift-knobs,.live-encoders{
+  padding-top:clamp(12px,1.6vh,18px);
+  height:100%;
+  gap:clamp(3px,.35vw,7px) !important;
+  align-items:center;
+}
+.qshift-knobs .enc-touch,.live-encoders .enc-touch{
+  width:min(81%,8vh) !important;
+}
+.fader-row{padding-bottom:clamp(4px,.8vh,10px)}
+.qshift-faders,.live-faders{
+  gap:clamp(3px,.4vw,8px) !important;
+  padding:0 clamp(4px,.48vw,8px);
+}
+.fader-touch{width:min(61%,30px)}
+.fader-cap{max-height:20px}
+/* Physical pad row accents. These are idle legends, not fabricated BEYOND feedback. */
+.grid2 .pad:not(.native-cue):not(.native-fx-populated){
+  background:linear-gradient(155deg,
+    color-mix(in srgb,var(--idle-hardware),#fff 32%),
+    color-mix(in srgb,var(--idle-hardware),#444 25%));
+}
+.grid2 .pad:not(.native-cue):not(.native-fx-populated)::after{
+  background:color-mix(in srgb,var(--idle-hardware),#fff 32%);
+}
+.grid2 .pad:nth-child(-n+16){--idle-hardware:#ebefaf}
+.grid2 .pad:nth-child(n+17):nth-child(-n+32){--idle-hardware:#a8a9fb}
+.grid2 .pad:nth-child(n+33):nth-child(-n+48){--idle-hardware:#75e8e4}
+.grid2 .pad:nth-child(n+49):nth-child(-n+64){--idle-hardware:#f9a6b9}
+/* Native Cue art remains the content: do not recolor pixels. */
+.grid1 .pad:not(.native-cue){background:linear-gradient(#fafaf5,#9faac0)}
+.grid1 .pad:nth-child(-n+8):not(.native-cue){background:linear-gradient(#ffefdc,#cbb4ae)}
+.grid1 .pad:nth-child(n+9):nth-child(-n+24):not(.native-cue){background:linear-gradient(#deffc9,#9cbdbc)}
+.grid1 .pad:nth-child(n+25):nth-child(-n+40):not(.native-cue){background:linear-gradient(#d6f0ff,#8f9bcc)}
+.grid1 .pad:nth-child(n+41):not(.native-cue){background:linear-gradient(#e4ddff,#9792c9)}
+/* Native state colors: illuminated INSIDE the cap, not cyan wash around it. */
+.pad{
+  --state-color:#65e48c;
+  --state-fill:color-mix(in srgb,var(--state-color),#07180c 78%);
+}
+.pad.is-active:not(.native-cue),
+.pad.beyond-active:not(.native-cue){
+  transform:none !important;
+  filter:none !important;
+  border-color:color-mix(in srgb,var(--state-color),#30392f 25%) !important;
+  background:linear-gradient(180deg,#1b2420,
+    color-mix(in srgb,var(--state-color),#051009 82%)) !important;
+  box-shadow:inset 0 0 18px color-mix(in srgb,var(--state-color),transparent 43%),
+    inset 0 0 2px #dfffe7aa,0 1px 2px #000a !important;
+}
+.pad.is-active:not(.native-cue)::after,
+.pad.beyond-active:not(.native-cue)::after,
+.pad.has-beyond-feedback.is-active:not(.native-cue)::after,
+.pad.has-beyond-feedback.beyond-active:not(.native-cue)::after{
+  background:linear-gradient(180deg,
+    color-mix(in srgb,var(--state-color),#051c0d 45%),
+    color-mix(in srgb,var(--state-color),#0b170d 77%)) !important;
+  box-shadow:inset 0 0 11px var(--state-color),
+    inset 0 0 2px #e5ffea77 !important;
+  opacity:1 !important;
+}
+.pad.is-active:not(.native-cue)::before,
+.pad.has-beyond-feedback.is-active:not(.native-cue)::before,
+.pad.has-beyond-feedback.beyond-active:not(.native-cue)::before{
+  inset:1px !important;
+  border:1px solid color-mix(in srgb,var(--state-color),transparent 26%) !important;
+  box-shadow:inset 0 0 7px color-mix(in srgb,var(--state-color),transparent 35%) !important;
+}
+.pad.is-active:not(.native-cue)>span,
+.pad.beyond-active:not(.native-cue)>span{
+  color:#e7ffed !important;
+  text-shadow:0 0 5px var(--state-color);
+}
+.pad[data-control-id="MASTER-2"]{--state-color:#ff4c64}
+.pad[data-control-id="MASTER-3"]{--state-color:#ffbf4b}
+.pad[data-control-id="MASTER-4"]{--state-color:#56f09a}
+.pad[data-control-id="MASTER-4"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(#f0c0c5,#b85e6e);
+}
+.pad[data-control-id="MASTER-4"][data-native-status="off"]:not(.is-active)::after{
+  background:linear-gradient(#ffc2ce,#c56b7a);
+}
+.pad[data-control-id="MASTER-2"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(#f5d2d4,#c18c93);
+}
+.pad[data-control-id="MASTER-3"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(#ffedc5,#b9a17c);
+}
+.pad[data-control-id^="LAYER-"].is-active{
+  border-color:#55e4a0 !important;
+}
+/* Playing / selected previews are edge-lit only: image stays legible. */
+.grid1 .pad.native-cue-playing,
+.grid2 .pad.native-cue-playing,
+.grid2 .pad.native-fx-playing{
+  border:2px solid #61ed92 !important;
+  box-shadow:inset 0 0 8px #38e87577,
+    0 0 3px #4ee98144 !important;
+}
+.grid1 .pad.native-cue.is-active,
+.grid2 .pad.native-cue.is-active{
+  transform:none !important;
+  filter:none !important;
+  box-shadow:inset 0 0 10px #64e2a75a !important;
+}
+.grid2 .pad.native-fx-populated.native-fx-playing{
+  background:linear-gradient(#103423,#071a11) !important;
+  box-shadow:inset 0 0 11px #40e98f66 !important;
+}
+/* Hardware-style Studio & preview switches, instead of overlay pills. */
+.console-mode-key{
+  border-color:#748989;
+  background:linear-gradient(180deg,#d8dfdc,#99aca8);
+}
+.console-mode-key::after{
+  background:#6ee8a5;
+  box-shadow:0 0 4px #40ed92;
+}
+
+/* Metallic encoder rings after photographic overlay review. */
+.console-left-controls .enc-cap,
+.qshift-knobs .enc-cap{
+  background:radial-gradient(ellipse at 37% 23%,#50594f 0%,#2a332e 27%,#111714 65%,#070b09 92%) !important;
+  border:1px solid #88968b75 !important;
+  box-shadow:inset 0 1px 2px #c7d4ca44,inset 0 -5px 5px #010402cc,
+    0 1px 3px #000d,0 0 2px #91b3a532 !important;
+}
+.console-left-controls .enc-ring i,
+.qshift-knobs .enc-ring i{
+  background:#67746b !important;
+  border-color:#202a24 !important;
+  opacity:.66 !important;
+}
+.console-left-controls .enc-ring i.on,
+.qshift-knobs .enc-ring i.on{
+  background:var(--ring-color,#d4e3d5) !important;
+  opacity:.96 !important;
+  box-shadow:0 0 4px var(--ring-color,#d4e3d5) !important;
+}

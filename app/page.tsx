@@ -137,12 +137,12 @@ function Pad({
   const fxSwatch = fxSwatchColor(nativeFxName);
   const shownLabel =
     id === "MASTER-2"
-      ? "Blackout"
+      ? feedbackKnown && feedbackActive ? "BLACKOUT ON" : "Blackout"
       : id === "MASTER-3"
-        ? feedbackActive
-          ? "PAUSED"
-          : "Pause"
-        : label;
+        ? feedbackKnown && feedbackActive ? "PAUSED" : "Pause"
+        : id === "MASTER-4" && feedbackKnown
+          ? feedbackActive ? "OUTPUT ON" : "OUTPUT OFF"
+          : label;
 
   const down = (e: PointerEvent<HTMLButtonElement>) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -174,6 +174,7 @@ function Pad({
       type="button"
       data-control-id={id}
       data-feedback-state={feedbackState}
+      data-native-status={feedbackKnown ? feedbackActive ? "on" : "off" : "unknown"}
       className={className}
       style={feedbackStyle}
       onPointerDown={down}
@@ -963,7 +964,8 @@ export default function Home() {
           </div>
         </div>
 
-        <div className="grid-block">
+        <div className="console-right-grid">
+        <div className="grid-block right-cue-block">
           <div className="caption">
             Grid 1: <b style={{ fontSize: "1.12em" }}>{GRID1_LEGEND[layer]}</b>
             {(layer === 1 || layer === 4) && <span className="native-cue-page-label">
@@ -985,22 +987,7 @@ export default function Home() {
             ))}
           </div>
         </div>
-      </section>
-
-      <section className="controls-row row-knobs-layers">
-        <div className="fx-channels">
-          <div className="subgroup"><span>FX Action</span>
-            <div className="four-knobs">
-              {[1,2,3,4].map((n) => <EndlessEncoder key={n} id={`FX-${n}`} label={`${n}`} initial={0} defaultValue={0} onEvent={onEvent}/>)}
-            </div>
-          </div>
-          <div className="subgroup"><span>Channels</span>
-            <div className="four-knobs">
-              {[1,2,3,4].map((n) => <EndlessEncoder key={n} id={`CH-${n}`} label={`${n}`} initial={0} defaultValue={0} onEvent={onEvent}/>)}
-            </div>
-          </div>
-        </div>
-
+          <div className="console-layer-bpm">
         <div className="layers">
           {[1,2,3,4].map((n) => (
             <div className="named-key" key={n}>
@@ -1020,9 +1007,25 @@ export default function Home() {
             </div>
           ))}
         </div>
+          </div>
+        </div>
       </section>
 
-      <section className="controls-row row-buttons">
+      <section className="console-control-band">
+        <div className="console-left-controls">
+        <div className="fx-channels">
+          <div className="subgroup"><span>FX Action</span>
+            <div className="four-knobs">
+              {[1,2,3,4].map((n) => <EndlessEncoder key={n} id={`FX-${n}`} label={`${n}`} initial={0} defaultValue={0} onEvent={onEvent}/>)}
+            </div>
+          </div>
+          <div className="subgroup"><span>Channels</span>
+            <div className="four-knobs">
+              {[1,2,3,4].map((n) => <EndlessEncoder key={n} id={`CH-${n}`} label={`${n}`} initial={0} defaultValue={0} onEvent={onEvent}/>)}
+            </div>
+          </div>
+        </div>
+
         <div className="cc-buttons">
           {["CC1","CC2","CC3","CC4"].map((label, i) => (
             <div className="named-key cc" key={label}>
@@ -1032,6 +1035,8 @@ export default function Home() {
           ))}
         </div>
 
+        </div>
+        <div className="console-right-controls">
         <div className="aux-buttons">
           <div className="caption">
             AUX Button Panel: <b style={{ fontSize: "1.12em" }}>{AUX_BUTTON_LEGEND[layer]}</b>
@@ -1046,14 +1051,15 @@ export default function Home() {
             <div className="tool-key" key={label}>
               <span>{label}</span>
               <Pad id={`TOOL-${i+1}`} mode={i === 0 ? "toggle" : "momentary"}
-                active={i === 0 ? gridMode === 3
-                  : i === 1 ? gridMode === 4
-                  : i === 2 ? gridMode === 1 || gridMode === 2
+                active={i === 0 ? shownMode === 3
+                  : i === 1 ? shownMode === 4
+                  : i === 2 ? shownMode === 1 || shownMode === 2
                   : i === 4 ? nativeCue?.cueMode === "single"
                   : i === 5 ? nativeCue?.cueMode === "multi" : false}
                 onEvent={onEvent}/>
             </div>
           ))}
+        </div>
         </div>
       </section>
 
