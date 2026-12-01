@@ -401,8 +401,10 @@ function queryNativeLiveState() {
     ["pause", "Master.Pause"],
     ["gridmode", "GetGrid1Mode"],
     ["layer", "GetMidiDeviceLayer"],
+    ...Array.from({ length: 4 }, (_, i) => ["fxsel" + i, "Master.Fx" + (i + 1)]),
   ];
   const readback = [
+    ...Array.from({ length: 8 }, (_, i) => ["qf" + i, "QShift." + i + ".Action"]),
     ["speed", "Master.CueSpeed"],
     ["hue", "Master.HueShift"],
     ["saturation", "Master.Saturation"],
@@ -412,6 +414,8 @@ function queryNativeLiveState() {
     ["scan", "Master.ScanRate"],
     ["clockshift", "Master.CueClockShift"],
     ["beambrush", "Master.BeamBrush"],
+    ["color", "Master.ColorSlider"],
+    ...Array.from({ length: 4 }, (_, i) => ["fxaction" + i, "Master.Fx" + (i + 1) + "Action"]),
   ];
   for (const [label, property] of (
     ++nativeQueryTick % 3 === 0 ? [...fast, ...readback] : fast
@@ -436,6 +440,32 @@ export function sendNativeCommand(
     protocol: "beyond-studio/v1", type: "command", requestId,
     command: { op, args },
   }));
+  return true;
+}
+
+export function sendNativeObject(property: string, value: number): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN || !Number.isFinite(value)) return false;
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "setObject",
+    requestId: "performer-qshift-" + ++nativeRequestNumber,
+    property, value,
+  }));
+  return true;
+}
+
+// Names are queried directly from the BEYOND Object Tree FX.<line>.<cell>.Name.
+// No local preset names or simulated FX states are substituted.
+export function queryNativeFxNames(): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  for (let line = 0; line < 4; line++) {
+    for (let cell = 0; cell < 16; cell++) {
+      socket.send(JSON.stringify({
+        protocol: "beyond-studio/v1", type: "queryObject",
+        requestId: "performer-fx-" + line + "-" + cell + "-" + ++nativeRequestNumber,
+        property: "FX." + line + "." + cell + ".Name",
+      }));
+    }
+  }
   return true;
 }
 
@@ -525,10 +555,27 @@ function handleBridgeMessage(raw: string) {
       frameRequest = null;
       return;
     }
+    if (message.type === "error" && message.requestId?.startsWith("performer-qshift-")) {
+      console.error("BEYOND native Q-Shift write:", message.error);
+      return;
+    }
     if (message.type === "midi" && Array.isArray(message.midi)) {
       applyMidiFeedback(message.midi);
     } else if (message.type === "feedback" && Array.isArray(message.items)) {
       for (const { key, value } of message.items) {
+        const fxCell = /^\/beyond-studio\/query\/performer-fx-([0-3])-([0-9]{1,2})-\d+$/.exec(key);
+        if (fxCell) {
+          if (typeof value === "string") {
+            window.dispatchEvent(new CustomEvent("beyond-native-fx-name", {
+              detail: {
+                line: Number(fxCell[1]), cell: Number(fxCell[2]),
+                name: value,
+              },
+            }));
+          }
+          continue;
+        }
+        if (typeof value !== "number" || !Number.isFinite(value)) continue;
         let controls: FeedbackItem[] = [];
         if (key.startsWith("/beyond-studio/query/performer-laser-")) {
           const active = value > 0.5;
@@ -553,6 +600,11 @@ function handleBridgeMessage(raw: string) {
           window.dispatchEvent(new CustomEvent("beyond-native-grid-mode", {
             detail: { mode: Math.round(value) },
           }));
+        } else if (key.startsWith("/beyond-studio/query/performer-fxsel")) {
+          const match = /^\/beyond-studio\/query\/performer-fxsel([0-3])-\d+$/.exec(key);
+          if (match) window.dispatchEvent(new CustomEvent("beyond-native-fx-active", {
+            detail: { line: Number(match[1]), cell: Math.round(value) },
+          }));
         } else if (key.startsWith("/beyond-studio/query/performer-layer-")) {
           if (value >= 1 && value <= 4 && Number.isInteger(value)) {
             activeControlLayer = value as Layer;
@@ -561,18 +613,36 @@ function handleBridgeMessage(raw: string) {
             }));
           }
         } else {
+          const nativeQShift = /^\/b\/QShift\/([0-7])\/Action$/i.exec(key);
+          if (nativeQShift && Number.isFinite(value)) {
+            const id = "QF-" + (Number(nativeQShift[1]) + 1);
+            controls = [{
+              id, sourceId: id, nativeValue: value,
+              value: Math.round(Math.max(0, Math.min(100, value)) * 127 / 100),
+            }];
+          }
           // The native numbers are displayed as-is; MIDI ranges for these
           // Performer Console controls are not automatically interchangeable.
           const native: Record<string, string> = {
             speed: "LIVE-E1", hue: "LIVE-E6", saturation: "LIVE-E7",
             anim: "ANIM", zoom: "SIZE", points: "POINTS", scan: "LIVE-E8",
-            clockshift: "LIVE-E3", beambrush: "BRUSH",
+            clockshift: "LIVE-E3", beambrush: "BRUSH", color: "COLOR",
+            fxaction0: "FX-1", fxaction1: "FX-2",
+            fxaction2: "FX-3", fxaction3: "FX-4",
           };
           const name = key.split("/performer-")[1]?.split("-")[0];
-          if (name && native[name] && Number.isFinite(value)) {
+          if (name && /^qf[0-7]$/.test(name) && Number.isFinite(value)) {
+            const id = "QF-" + (Number(name.slice(2)) + 1);
+            controls = [{
+              id, sourceId: id, nativeValue: value,
+              value: Math.round(Math.max(0, Math.min(100, value)) * 127 / 100),
+            }];
+          } else if (name && native[name] && Number.isFinite(value)) {
             const scaled = name === "anim" ? value * 127 / 400
               : name === "scan" ? (value - 10) * 127 / 190
-              : name === "zoom" || name === "points" || name === "beambrush" ? value * 127 / 100
+              : name === "zoom" || name === "points" || name === "beambrush"
+                || name.startsWith("fxaction") ? value * 127 / 100
+              : name === "color" ? value * 127 / 255
               : undefined;
             controls = [{
               id: native[name], sourceId: native[name], nativeValue: value,
@@ -836,6 +906,40 @@ export function sendControlEvent(
   // These commands have a known BEYOND native path. Do not route them through
   // an unrelated MIDI map or claim success from a momentary button echo.
   if (isNativeBridge()) {
+    // Native Object Tree controls were read/write verified with BEYOND 5.5.
+    // LAYER selection uses MIDI surface layer property, not the inactive SDK MIDI mapping.
+    const layerButton = /^LAYER-([1-4])$/.exec(uiId);
+    if (layerButton) {
+      if (type === "controlDown") return sendNativeObject("Midi1.Layer", Number(layerButton[1]));
+      return type === "controlUp" || type === "controlCancel";
+    }
+    const masterFaders: Record<string, [string, number]> = {
+      ANIM: ["Master.AnimationSpeed", 400],
+      SIZE: ["Master.Zoom", 100],
+      BRUSH: ["Master.BeamBrush", 100],
+      POINTS: ["Master.VisiblePoints", 100],
+      BRIGHT: ["Master.Brightness", 100],
+      COLOR: ["Master.ColorSlider", 255],
+      "FX-1": ["Master.Fx1Action", 100],
+      "FX-2": ["Master.Fx2Action", 100],
+      "FX-3": ["Master.Fx3Action", 100],
+      "FX-4": ["Master.Fx4Action", 100],
+    };
+    const nativeMaster = masterFaders[uiId];
+    if (nativeMaster) {
+      if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
+      if (type !== "controlChange") return false;
+      return sendNativeObject(nativeMaster[0], Math.max(0, Math.min(127, value)) * nativeMaster[1] / 127);
+    }
+    const qShift = /^QF-([1-8])$/.exec(uiId);
+    if (qShift) {
+      if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
+      if (type !== "controlChange") return false;
+      // BEYOND 5.5 tested: /b/QShift/0/Action accepts 0..100 and native
+      // queryObject QShift.0.Action reads the applied value (after OSC is enabled).
+      return sendNativeObject("QShift." + (Number(qShift[1]) - 1) + ".Action",
+        Math.max(0, Math.min(127, value)) * 100 / 127);
+    }
     if (uiId === "MASTER-2" || uiId === "MASTER-3" || uiId === "MASTER-4"
         || uiId === "TOOL-5" || uiId === "TOOL-6") {
       if (type !== "controlDown") return type === "controlUp" || type === "controlCancel";

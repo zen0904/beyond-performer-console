@@ -6,10 +6,12 @@ import {
   getControlFeedback,
   queryNativeCuePage,
   queryNativeCueFrame,
+  queryNativeFxNames,
   replayFeedback,
   setActiveControlLayer,
   sendControlEvent,
   sendNativeCommand,
+  sendNativeObject,
   type FeedbackItem,
   type NativeCuePage,
 } from "./bridge-transport";
@@ -42,6 +44,8 @@ function Pad({
   onEvent,
   cue,
   cuePlaying = false,
+  nativeFxActive,
+  nativeFxName,
 }: {
   id: string;
   label?: string;
@@ -51,6 +55,8 @@ function Pad({
   onEvent: EventSink;
   cue?: { slot: number; name: string; src?: string };
   cuePlaying?: boolean;
+  nativeFxActive?: boolean;
+  nativeFxName?: string | null;
 }) {
   const [held, setHeld] = useState<Set<number>>(new Set());
   const [latched, setLatched] = useState(false);
@@ -75,11 +81,14 @@ function Pad({
   const isPressed = held.size > 0;
   const feedbackKnown = feedback !== null;
   // The native BEYOND player list overrides transient MIDI key feedback.
-  const feedbackState = cue ? (cuePlaying ? "playing" : "empty") : feedback?.state;
-  const feedbackActive = cue ? cuePlaying : feedback?.active === true || feedbackState === "playing";
-  const feedbackVisible = cue ? cuePlaying
-    : feedbackActive || feedbackState === "used" || feedbackState === "focused";
+  const feedbackState = cue ? (cuePlaying ? "playing" : "empty")
+    : nativeFxActive !== undefined ? (nativeFxActive ? "playing" : "empty") : feedback?.state;
+  const feedbackActive = cue ? cuePlaying : nativeFxActive !== undefined
+    ? nativeFxActive : feedback?.active === true || feedbackState === "playing";
+  const feedbackVisible = cue ? cuePlaying : nativeFxActive !== undefined
+    ? nativeFxActive : feedbackActive || feedbackState === "used" || feedbackState === "focused";
   const localActive = cue ? cuePlaying || isPressed
+    : nativeFxActive !== undefined ? nativeFxActive || isPressed
     : active || isPressed || (!feedbackKnown && latched);
 
   const fallbackFeedbackColor =
@@ -102,6 +111,9 @@ function Pad({
     feedbackState ? `feedback-${feedbackState}` : "",
     cue ? "native-cue" : "",
     cuePlaying ? "native-cue-playing" : "",
+    nativeFxName !== undefined ? "native-fx" : "",
+    nativeFxName ? "native-fx-populated" : "",
+    nativeFxActive ? "native-fx-playing" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -553,9 +565,12 @@ export default function Home() {
   const activePlayers = useRef<{ page: number; slot: number }[]>([]);
   const activePointers = useRef<Map<number, string>>(new Map());
   const nativePagePointers = useRef<Set<number>>(new Set());
+  const nativeCuePointers = useRef<Set<number>>(new Set());
   const [activeCount, setActiveCount] = useState(0);
   const [engineOnline, setEngineOnline] = useState(false);
   const [gridMode, setGridMode] = useState<number | null>(null);
+  const [fxNames, setFxNames] = useState<Record<number, string>>({});
+  const [fxSelected, setFxSelected] = useState<Record<number, number>>({});
   const [transport, setTransport] = useState<{
     active: TransportName;
     usb: string;
@@ -580,10 +595,15 @@ export default function Home() {
     const modeHandler = (event: Event) => {
       setGridMode((event as CustomEvent<{mode:number}>).detail.mode);
     };
+    const fxHandler = (event: Event) => {
+      const { line, cell } = (event as CustomEvent<{line:number;cell:number}>).detail;
+      setFxSelected((prev) => prev[line] === cell ? prev : { ...prev, [line]: cell });
+    };
     const layerHandler = (event: Event) => {
       setLayer((event as CustomEvent<{layer:Layer}>).detail.layer);
     };
     window.addEventListener("beyond-native-grid-mode", modeHandler as EventListener);
+    window.addEventListener("beyond-native-fx-active", fxHandler as EventListener);
     window.addEventListener("beyond-native-layer", layerHandler as EventListener);
     window.addEventListener("beyond-transport-state", transportHandler as EventListener);
     window.addEventListener("beyond-engine-state", engineHandler as EventListener);
@@ -593,7 +613,28 @@ export default function Home() {
       window.removeEventListener("beyond-transport-state", transportHandler as EventListener);
       window.removeEventListener("beyond-engine-state", engineHandler as EventListener);
       window.removeEventListener("beyond-native-grid-mode", modeHandler as EventListener);
+      window.removeEventListener("beyond-native-fx-active", fxHandler as EventListener);
       window.removeEventListener("beyond-native-layer", layerHandler as EventListener);
+    };
+  }, []);
+
+  useEffect(() => {
+    const readFx = () => { queryNativeFxNames(); };
+    const onName = (event: Event) => {
+      const { line, cell, name } = (event as CustomEvent<{
+        line: number; cell: number; name: string
+      }>).detail;
+      if (line < 0 || line > 3 || cell < 0 || cell > 15) return;
+      setFxNames((prev) => ({ ...prev, [line * 16 + cell]: name }));
+    };
+    window.addEventListener("beyond-native-fx-name", onName);
+    window.addEventListener("beyond-transport-state", readFx);
+    readFx();
+    const timer = window.setInterval(readFx, 60000);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beyond-native-fx-name", onName);
+      window.removeEventListener("beyond-transport-state", readFx);
     };
   }, []);
 
@@ -670,6 +711,39 @@ export default function Home() {
     if (type === "controlDown") activePointers.current.set(pointerId, id);
     if (type === "controlUp" || type === "controlCancel") activePointers.current.delete(pointerId);
     setActiveCount(activePointers.current.size);
+    const fxButton = /^G2-([0-9]+)$/.exec(id);
+    if (fxButton && layer === 1) {
+      // BEYOND FX names and current Master.Fx1-4 selections are authoritative.
+      const index = Number(fxButton[1]) - 1;
+      const line = Math.floor(index / 16);
+      const cell = index % 16;
+      if (type === "controlDown" && fxNames[index]) {
+        sendNativeObject("Master.Fx" + (line + 1),
+          fxSelected[line] === cell ? -1 : cell);
+      }
+      return;
+    }
+    const cueButton = /^G1-(\\d+)$/.exec(id);
+    if (cueButton && layer === 1 && nativeCue?.page === cuePage
+        && [1, 2, 3, 4].includes(gridMode ?? -1)) {
+      const slot = Number(cueButton[1]);
+      if (nativeCue.cues.find((item) => item.slot === slot)?.empty !== false) return;
+      if (type === "controlDown") {
+        const action = gridMode === 4 ? "restart"
+          : gridMode === 1 || gridMode === 2 ? "flashOn" : "toggle";
+        if (sendNativeCommand("playCue", { page: cuePage, slot, action })) {
+          nativeCuePointers.current.add(pointerId);
+          return;
+        }
+      }
+      if ((type === "controlUp" || type === "controlCancel")
+          && nativeCuePointers.current.delete(pointerId)) {
+        if (gridMode === 1 || gridMode === 2) {
+          sendNativeCommand("playCue", { page: cuePage, slot, action: "flashOff" });
+        }
+        return;
+      }
+    }
     if (id === "TOOL-4" || id === "TOOL-8") {
       if (type !== "controlDown" && nativePagePointers.current.delete(pointerId)) return;
       if (type === "controlDown") {
@@ -697,7 +771,7 @@ export default function Home() {
         return next;
       });
     }
-  }, [layer, cuePage, nativeCue?.pageCount]);
+  }, [layer, cuePage, gridMode, nativeCue, fxNames, fxSelected]);
 
   const cueImages = new Map((nativeCue?.thumbnails ?? []).map(
     (item) => [item.slot, "data:image/png;base64," + item.pngBase64],
@@ -734,7 +808,12 @@ export default function Home() {
           </div>
           <div className="grid grid2">
             {Array.from({ length: 64 }, (_, i) => (
-              <Pad key={i} id={`G2-${i+1}`} onEvent={onEvent}/>
+              <Pad key={i} id={`G2-${i+1}`}
+                label={layer === 1 ? fxNames[i] || `${Math.floor(i / 16) + 1}·${i % 16 + 1}`
+                  : String(i + 1)}
+                nativeFxName={layer === 1 ? fxNames[i] ?? null : undefined}
+                nativeFxActive={layer === 1 ? fxSelected[Math.floor(i / 16)] === i % 16 : undefined}
+                onEvent={onEvent}/>
             ))}
           </div>
         </div>
