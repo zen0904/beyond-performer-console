@@ -450,6 +450,7 @@ enum ServerPacket {
         talk: bool,
         sdk: bool,
         capabilities: Vec<CapabilityItem>,
+        native_cue_animation_writer: bool,
     },
     Ack {
         protocol: &'static str,
@@ -2938,6 +2939,7 @@ fn hello_packet(backend: &SharedBackend, sdk: &SharedSdk, beyond_host: String) -
         talk: backend.talk_enabled(),
         sdk: sdk_enabled,
         capabilities: capabilities(&backend, sdk_enabled),
+        native_cue_animation_writer: cfg!(windows),
     }
 }
 

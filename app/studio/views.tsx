@@ -234,7 +234,10 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
         </div>
         <div className="seg">
           {(["store", "update", "edit", "rename", "move", "copy", "delete",
-            ...(be.name === "Windows / BEYOND native" ? ["nativeFrame", "nativeAnimation"] : [])] as CueMode[]).map((m) => (
+            ...(be.name === "Windows / BEYOND native" ? [
+              "nativeFrame",
+              ...(s.nativeCueAnimationWriter ? ["nativeAnimation"] : []),
+            ] : [])] as CueMode[]).map((m) => (
             <Btn key={m} on={mode === m}
               disabled={(m === "nativeFrame" || m === "nativeAnimation") && !s.shapes.length}
               kind={m === "store" || m === "nativeFrame" || m === "nativeAnimation" ? "store" : m === "delete" ? "danger" : undefined}
@@ -434,7 +437,7 @@ function NativeCuePointEditor({ s, send, cue, timeMs }: {
         </Btn>
         <span className="muted">覆寫此 Frame 的掃描點；動態 FX 為目前時間快照，原 Cue 其他 Frame 不變。Workspace 存檔請用 Save BEYOND Workspace。</span>
       </div>}
-      {frame && vectors.frames.length > 1 && <div className="row">
+      {frame && vectors.frames.length > 1 && s.nativeCueAnimationWriter && <div className="row">
         <Btn kind="store" disabled={!s.shapes.length}
           onClick={() => send({ t: "updateNativeCueAnimation", page: cue.page,
             slot: cue.slot, timeMs, fps: nativeFps, bpm: nativeBpm })}>

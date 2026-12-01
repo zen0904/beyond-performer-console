@@ -252,7 +252,10 @@ export class LiveBackend implements Backend {
         else if (p.type === req.kind) { this.pending.delete(p.requestId); req.resolve(p); }
         return;
       }
-      if (p.type === "hello") void this.initialize().catch((e: Error) => this.log("Bridge: " + e.message));
+      if (p.type === "hello") {
+        this.emit({ ...this.state, nativeCueAnimationWriter: p.nativeCueAnimationWriter === true });
+        void this.initialize().catch((e: Error) => this.log("Bridge: " + e.message));
+      }
     };
     socket.onclose = () => {
       this.ready = false;
@@ -262,7 +265,7 @@ export class LiveBackend implements Backend {
       this.thumbTimer = null;
       this.thumbPolling = false;
       this.statusPolling = false;
-      this.emit({ ...this.state, connected: false });
+      this.emit({ ...this.state, connected: false, nativeCueAnimationWriter: false });
       for (const req of this.pending.values()) req.reject(new Error("Windows bridge disconnected"));
       this.pending.clear();
       this.projectorQueries.clear();
@@ -322,6 +325,7 @@ export class LiveBackend implements Backend {
     const base = blankStudio(countP, countZ);
     this.emit({
       ...base, connected: true,
+      nativeCueAnimationWriter: this.state.nativeCueAnimationWriter,
       timeline: {
         ...base.timeline, playhead: Number(sdk.timelinePositionMs ?? 0) / 1000,
         length: Number(sdk.timelineDurationMs ?? 0) / 1000,

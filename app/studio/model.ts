@@ -228,6 +228,7 @@ export type NativeCueVectorFrame = {
 
 export type StudioState = {
   connected: boolean;
+  nativeCueAnimationWriter?: boolean;
   paused: boolean;
   lasers: Laser[];
   selection: number[];
