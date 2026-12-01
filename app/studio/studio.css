@@ -467,3 +467,7 @@ button.st.out.on{box-shadow:none}
 .safety-cols{flex:none;min-height:330px}
 .bam-cell{aspect-ratio:auto;height:calc(30px*var(--u))}
 .bam-grid{align-content:start}
+
+/* Mode navigation shares the existing Studio status strip. */
+.studio .mode-switch-studio{flex-shrink:0;display:inline-flex;align-items:center;height:calc(30px*var(--u));padding:0 12px;border:1px solid var(--blue-line);border-radius:var(--r);background:var(--blue-bg);color:#fff;font-weight:700;font-size:.85em;text-decoration:none;touch-action:manipulation}
+.studio .mode-switch-studio:hover{background:var(--blue)}

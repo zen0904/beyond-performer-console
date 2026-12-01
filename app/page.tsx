@@ -697,6 +697,7 @@ export default function Home() {
       </section>
 
       <div className="status">
+        <a className="mode-switch-live" href="./studio.html?layout=touch">Studio 模式</a>
         LAYER {layer} · {LAYER_NAMES[layer]} · {activeCount} TOUCH ·
         TRANSPORT {transport.active ? transport.active.toUpperCase() : "OFF"} ·
         USB {transport.usb.toUpperCase()} · WIFI {transport.wifi.toUpperCase()}

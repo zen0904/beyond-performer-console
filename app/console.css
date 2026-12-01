@@ -895,3 +895,6 @@ body {
 }
 
 /* ===== END v466d.css ===== */
+
+/* Keep the existing performance surface intact while exposing Studio mode. */
+.status .mode-switch-live{pointer-events:auto;display:inline-block;margin-right:12px;padding:5px 12px;border:1px solid #5b7e91;border-radius:4px;background:#142631;color:#b3e6ff;font:700 12px Arial,sans-serif;text-decoration:none;touch-action:manipulation}

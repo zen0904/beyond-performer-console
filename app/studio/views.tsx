@@ -1363,6 +1363,7 @@ export function StatusBar({ s, send, layout, setLayout }: P & { layout: string; 
   return (
     <div className="statusbar">
       <span className="brand">BEYOND<b>STUDIO</b></span>
+      <a className="mode-switch-studio" href="./">LIVE 模式</a>
       <span className={`st ${s.connected ? "ok" : "bad"}`}>Engine {s.connected ? "online" : "offline"}</span>
       <span className={`st ${online === s.projectors.length ? "ok" : "warn"}`}>Projectors {online}/{s.projectors.length}</span>
       <span className="st">{s.connected ? "NET OK" : "NET OFF"}</span>

@@ -12,7 +12,7 @@ export const metadata: Metadata = {
     icon: [{ url: `${basePath}/favicon.svg`, type: "image/svg+xml" }],
     apple: [{ url: `${basePath}/apple-touch-icon.png`, sizes: "180x180", type: "image/png" }],
   },
-  appleWebApp: { capable: true, title: "BEYOND Performer", statusBarStyle: "black-translucent" },
+  appleWebApp: { capable: true, title: "BEYOND Performer", statusBarStyle: "black" },
 };
 
 export const viewport: Viewport = {
