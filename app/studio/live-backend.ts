@@ -5,7 +5,13 @@ import { FX_FEEDBACK, MAIN_GRID_NOTES, type Layer } from "../performer-midi";
 import { initialState, NATIVE_UGC_FIELDS, type Capability, type NativeCueVectorFrame, type NativeUgcField, type StudioState } from "./model";
 
 type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
-type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void };
+type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
+// Native Show load/save, ILDA import and render start can legitimately be slow.
+const SLOW_REQUESTS = new Set(["loadShow", "saveShow", "loadProgrammer", "saveNativeWorkspace",
+  "listNativeWorkspaces", "listShows", "startRender", "previewFxFrame", "updateNativeCueAnimation",
+  "updateNativeCueFrame", "queryNativeCueThumbnails", "queryNativeCueRawFrames", "queryNativeZoneMesh"]);
+const REQUEST_TIMEOUT_MS = 12000;
+const SLOW_REQUEST_TIMEOUT_MS = 60000;
 const PROTOCOL = "beyond-studio/v1";
 const CAPS_LIVE: Record<Feature, Capability> = {
   ...CAPS.BeyondPangoScript,
@@ -205,6 +211,8 @@ export class LiveBackend implements Backend {
   private renderActive = false;
   private fxPreviewBusy = false;
   private ready = false;
+  // Bumped on every disconnect so commands queued before it never replay on the new session.
+  private epoch = 0;
 
   constructor() { if (typeof window !== "undefined") this.connect(); }
   snapshot(): StudioState { return this.state; }
@@ -217,6 +225,7 @@ export class LiveBackend implements Backend {
     const socket = new WebSocket(bridgeUrl());
     this.socket = socket;
     socket.onmessage = (ev) => {
+      if (this.socket !== socket) return; // reply from a superseded connection
       let p: Packet;
       try { p = JSON.parse(ev.data as string) as Packet; } catch { return; }
       if (p.type === "feedback") { this.onFeedback(p); return; }
@@ -245,11 +254,14 @@ export class LiveBackend implements Backend {
       if (p.requestId && this.pending.has(p.requestId)) {
         const req = this.pending.get(p.requestId)!;
         if (p.type === "error") {
-          this.pending.delete(p.requestId);
-          this.laserEnabledQueries.delete(p.requestId);
+          this.settle(p.requestId);
           req.reject(new Error(p.error ?? "BEYOND error"));
         }
-        else if (p.type === req.kind) { this.pending.delete(p.requestId); req.resolve(p); }
+        else if (p.type === req.kind) {
+          // ack only; native readback arrives later as feedback, so keep side tables a while.
+          this.settle(p.requestId, 30000);
+          req.resolve(p);
+        }
         return;
       }
       if (p.type === "hello") {
@@ -258,7 +270,9 @@ export class LiveBackend implements Backend {
       }
     };
     socket.onclose = () => {
+      if (this.socket !== socket) return;
       this.ready = false;
+      this.epoch++;
       if (this.statusTimer) clearInterval(this.statusTimer);
       if (this.thumbTimer) clearInterval(this.thumbTimer);
       this.statusTimer = null;
@@ -266,8 +280,13 @@ export class LiveBackend implements Backend {
       this.thumbPolling = false;
       this.statusPolling = false;
       this.emit({ ...this.state, connected: false, nativeCueAnimationWriter: false });
-      for (const req of this.pending.values()) req.reject(new Error("Windows bridge disconnected"));
+      for (const [id, req] of [...this.pending]) {
+        this.settle(id);
+        req.reject(new Error("Windows bridge disconnected"));
+      }
       this.pending.clear();
+      this.pageReadbacks.clear();
+      this.fxNameQueries.clear();
       this.projectorQueries.clear();
       this.cueQueries.clear();
       this.zoneQueries.clear();
@@ -311,9 +330,36 @@ export class LiveBackend implements Backend {
     if (type === "queryObject" && data.property === "Master.Brightness") this.masterQueries.add(requestId);
     if (type === "queryObject" && data.property === "Status.LaserEnabled") this.laserEnabledQueries.add(requestId);
     return new Promise((resolve, reject) => {
-      this.pending.set(requestId, { kind, resolve, reject });
-      this.socket!.send(JSON.stringify({ protocol: PROTOCOL, type, requestId, ...data }));
+      const timer = setTimeout(() => {
+        const req = this.pending.get(requestId);
+        if (!req) return;
+        this.settle(requestId);
+        req.reject(new Error("BEYOND bridge did not answer " + type + " (timeout)"));
+      }, SLOW_REQUESTS.has(type) ? SLOW_REQUEST_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+      this.pending.set(requestId, { kind, resolve, reject, timer });
+      try {
+        this.socket!.send(JSON.stringify({ protocol: PROTOCOL, type, requestId, ...data }));
+      } catch (e) {
+        this.settle(requestId);
+        reject(e instanceof Error ? e : new Error(String(e)));
+      }
     });
+  }
+  // One place that forgets every per-request side table, so no query keeps a dead requestId.
+  private settle(requestId: string, keepReadbackMs = 0) {
+    const req = this.pending.get(requestId);
+    if (req) clearTimeout(req.timer);
+    this.pending.delete(requestId);
+    if (keepReadbackMs > 0) {
+      setTimeout(() => this.settle(requestId), keepReadbackMs);
+      return;
+    }
+    this.projectorQueries.delete(requestId);
+    this.zoneQueries.delete(requestId);
+    this.cueQueries.delete(requestId);
+    this.masterQueries.delete(requestId);
+    this.laserEnabledQueries.delete(requestId);
+    this.fxNameQueries.delete(requestId);
   }
 
   private async initialize() {
@@ -864,7 +910,11 @@ export class LiveBackend implements Backend {
       void this.dispatch(cmd).catch((e: Error) => this.log(cmd.t + ": " + e.message));
       return;
     }
-    this.queue = this.queue.then(() => this.dispatch(cmd)).catch((e: Error) => this.log(cmd.t + ": " + e.message));
+    const epoch = this.epoch;
+    this.queue = this.queue.then(() => {
+      if (epoch !== this.epoch) throw new Error("dropped, bridge reconnected before it ran");
+      return this.dispatch(cmd);
+    }).catch((e: Error) => this.log(cmd.t + ": " + e.message));
   }
   private async command(op: string, args?: unknown) {
     await this.request("command", { command: args === undefined ? { op } : { op, args } });

@@ -119,7 +119,6 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
   const [multi, setMulti] = useState<number[]>([]);
   const [rename, setRename] = useState<number | null>(null);
   const items = s.presets.filter((p) => p.kind === kind);
-  const usedInCue = (id: number) => id % 3 !== 0; // mock "used by cues" marker
   const tap = (id: number) => {
     const p = items.find((x) => x.id === id);
     if (mode === "apply") {
@@ -164,7 +163,6 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
               <span className="pnum">{id}</span>
               {col && <i className="pswatch" style={{ background: `rgb(${col.r * 255},${col.g * 255},${col.b * 255})` }} />}
               <span className="pname">{p?.name ?? ""}</span>
-              {p && usedInCue(id) && <span className="pused" title="Used in cues">●</span>}
             </button>
           );
         })}

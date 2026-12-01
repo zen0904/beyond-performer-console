@@ -204,7 +204,6 @@ button.st.out.on{background:var(--red);border-color:var(--red);color:#fff;box-sh
 .pnum{position:absolute;left:7px;top:4px;font-size:.68em;color:var(--faint);font-weight:600}
 .pname{font-weight:600;font-size:.84em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pswatch{position:absolute;right:6px;top:6px;width:14px;height:14px;border-radius:50%}
-.pused{position:absolute;right:7px;bottom:5px;font-size:.5em;color:var(--faint)}
 .pslot.active{background:rgba(53,208,127,.14);box-shadow:inset 0 0 0 2px var(--run)}
 .pslot.active .pname{color:var(--run)}
 .pslot.modified::after{content:"MOD";position:absolute;right:26px;top:5px;color:var(--amber);font-weight:700;font-size:.6em}
