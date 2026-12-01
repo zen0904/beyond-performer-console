@@ -4,7 +4,6 @@ import {
   type Layer,
   type MidiBinding,
 } from "./performer-midi";
-import "./feedback-runtime";
 
 type ControlEventType =
   | "controlDown"
@@ -26,15 +25,17 @@ export type FeedbackItem = {
   sourceId?: string;
   active?: boolean;
   value?: number;
+  nativeValue?: number;
   color?: string;
   raw?: number[];
   state?: FeedbackVisualState;
 };
 
-const FEEDBACK_CACHE_KEY = "beyondWingFeedbackCacheV4";
+// The live bridge, not an old browser snapshot, owns the displayed state.
 const MAIN_GRID_RELEASE_GUARD_MS = 450;
 export type NativeCuePage = {
   page: number; pageCount: number; pages: string[];
+  cueMode?: "single" | "multi";
   cues: { slot: number; name: string; empty: boolean }[];
   thumbnails: { slot: number; pngBase64: string }[];
   activePlayers: { page: number; slot: number }[];
@@ -49,6 +50,22 @@ let laserEnabledTimer: ReturnType<typeof setInterval> | null = null;
 let nativeRequestNumber = 0;
 let listenersInstalled = false;
 let cacheLoaded = false;
+let activeControlLayer: Layer = 1;
+let nativeEngineOnline = false;
+let nativeQueryTick = 0;
+const commandPending = new Map<string, (accepted: boolean) => void>();
+
+export function setActiveControlLayer(layer: Layer) {
+  activeControlLayer = layer;
+}
+function updateEngineState(online: boolean) {
+  if (nativeEngineOnline === online) return;
+  nativeEngineOnline = online;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("beyond-engine-state", { detail: { online } }));
+  }
+}
+
 const feedbackCache = new Map<string, FeedbackItem>();
 const mainGridLastOnAt = new Map<string, number>();
 
@@ -70,35 +87,10 @@ function isRelayMode(): boolean {
 }
 
 function loadFeedbackCache() {
+  // Never revive stale playing lights / master settings from a prior session.
   if (cacheLoaded || typeof window === "undefined") return;
   cacheLoaded = true;
-
-  try {
-    const raw = window.localStorage.getItem(FEEDBACK_CACHE_KEY);
-    if (!raw) return;
-
-    const items = JSON.parse(raw) as FeedbackItem[];
-    if (!Array.isArray(items)) return;
-
-    items.forEach((item) => {
-      if (item?.id) feedbackCache.set(item.id, item);
-    });
-  } catch {
-    // Ignore damaged or unavailable local storage.
-  }
-}
-
-function persistFeedbackCache() {
-  if (typeof window === "undefined") return;
-
-  try {
-    window.localStorage.setItem(
-      FEEDBACK_CACHE_KEY,
-      JSON.stringify(Array.from(feedbackCache.values())),
-    );
-  } catch {
-    // The live connection still works even if storage is unavailable.
-  }
+  window.localStorage.removeItem("beyondWingFeedbackCacheV4");
 }
 
 function cacheFeedback(items: FeedbackItem[]) {
@@ -109,7 +101,6 @@ function cacheFeedback(items: FeedbackItem[]) {
     feedbackCache.set(item.id, { ...previous, ...item });
   });
 
-  persistFeedbackCache();
 }
 
 function dispatchFeedback(items: FeedbackItem[]) {
@@ -185,8 +176,12 @@ function directBridgeUrl(): string | null {
 
   // Original Performer Console shares the native Windows Rust Bridge with Studio.
   // Legacy MIDI mappings and soft takeover remain unchanged.
-  const host = window.location.hostname.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
-  return "ws://" + host + ":8766/ws";
+  const host = window.location.hostname;
+  // The Mini already forwards the existing Windows Rust Bridge through Tailscale.
+  // This keeps Live and Studio on one Bridge when the iPad uses the Mini tailnet URL.
+  const target = host.startsWith("100.") ? host
+    : host.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
+  return "ws://" + target + ":8766/ws";
 }
 
 function scheduleReconnect() {
@@ -325,14 +320,23 @@ function applyMidiFeedback(bytes: number[]) {
 
   if (!type) return;
 
-  const controls = Object.values(CONTROL_MAP)
-    .filter(
-      (entry) =>
-        entry.midi &&
-        entry.midi.type === type &&
-        entry.midi.channel === channel &&
-        entry.midi.number === number,
-    )
+  if (command === 0x90 && value > 0 && channel === 1 && number >= 0x40 && number <= 0x43) {
+    activeControlLayer = (number - 0x40 + 1) as Layer;
+  }
+  const matching = Object.values(CONTROL_MAP).filter((entry) =>
+    entry.midi && entry.midi.type === type &&
+    entry.midi.channel === channel && entry.midi.number === number);
+  const explicitLayer = matching.filter((entry) =>
+    entry.layer === activeControlLayer &&
+    (entry.id.startsWith("AUX-L") || entry.id.startsWith("L1-GRID1") || entry.id.startsWith("L4-GRID1")));
+  const chosen = explicitLayer.length && (type === "cc" || channel === 1 && type === "note" && number >= 0x10 && number <= 0x3f)
+    ? explicitLayer
+    : matching.filter((entry) =>
+        !entry.id.startsWith("L1-GRID1") && !entry.id.startsWith("L4-GRID1")
+        || entry.layer === activeControlLayer);
+  const controls = chosen
+    .filter((entry) => !isNativeBridge()
+      || (entry.id !== "MASTER-BLACKOUT" && entry.id !== "MASTER-PAUSE" && entry.id !== "MASTER-ENABLE"))
     .flatMap((entry) => {
       if (isNoteOff && entry.midi && isLatchedGridControl(entry.id)) {
         const key = midiKey(entry.midi);
@@ -386,16 +390,53 @@ function isNativeBridge() {
 
 function queryNativeLiveState() {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return;
-  for (const [label, property] of [
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "sdkStatus",
+    requestId: "performer-sdk-" + ++nativeRequestNumber,
+  }));
+  // These are real PangoScript object getters verified on BEYOND 5.5 Build 2030.
+  const fast = [
     ["laser", "Status.LaserEnabled"],
     ["bright", "Master.Brightness"],
-  ]) {
+    ["pause", "Master.Pause"],
+    ["gridmode", "GetGrid1Mode"],
+    ["layer", "GetMidiDeviceLayer"],
+  ];
+  const readback = [
+    ["speed", "Master.CueSpeed"],
+    ["hue", "Master.HueShift"],
+    ["saturation", "Master.Saturation"],
+    ["anim", "Master.AnimationSpeed"],
+    ["zoom", "Master.Zoom"],
+    ["points", "Master.VisiblePoints"],
+    ["scan", "Master.ScanRate"],
+    ["clockshift", "Master.CueClockShift"],
+    ["beambrush", "Master.BeamBrush"],
+  ];
+  for (const [label, property] of (
+    ++nativeQueryTick % 3 === 0 ? [...fast, ...readback] : fast
+  )) {
     socket.send(JSON.stringify({
       protocol: "beyond-studio/v1", type: "queryObject",
       requestId: "performer-" + label + "-" + ++nativeRequestNumber,
       property,
     }));
   }
+}
+
+// Reuse the existing Rust Bridge command protocol; the callback follows
+// its command ACK, while visual state remains owned by the BEYOND readback.
+export function sendNativeCommand(
+  op: string, args: unknown, onAck?: (accepted: boolean) => void,
+): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  const requestId = "performer-command-" + ++nativeRequestNumber;
+  if (onAck) commandPending.set(requestId, onAck);
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "command", requestId,
+    command: { op, args },
+  }));
+  return true;
 }
 
 export function queryNativeCuePage(page: number): boolean {
@@ -428,18 +469,33 @@ function handleBridgeMessage(raw: string) {
       error?: string;
       items?: { key: string; value: number }[];
       page?: number; pageCount?: number; pages?: string[];
+      cueMode?: "single" | "multi";
       cues?: NativeCuePage["cues"];
       thumbnails?: NativeCuePage["thumbnails"];
       activePlayers?: NativeCuePage["activePlayers"];
       slot?: number; pngBase64?: string;
+      loaded?: boolean; beyondReady?: boolean;
     };
+    if ((message.type === "ack" || message.type === "error")
+        && message.requestId?.startsWith("performer-command-")) {
+      const done = commandPending.get(message.requestId);
+      commandPending.delete(message.requestId);
+      if (message.type === "error") console.error("BEYOND native command:", message.error);
+      done?.(message.type === "ack");
+      return;
+    }
+    if (message.type === "sdkStatus" && message.requestId?.startsWith("performer-sdk-")) {
+      updateEngineState(message.loaded === true && message.beyondReady === true);
+      return;
+    }
     if (message.type === "nativeCueThumbnails" && message.requestId?.startsWith("performer-cues-")) {
       cueRequest = null;
       if (typeof message.page === "number") {
         window.dispatchEvent(new CustomEvent<NativeCuePage>("beyond-native-cue-page", {
           detail: {
             page: message.page, pageCount: message.pageCount ?? 0,
-            pages: message.pages ?? [], cues: message.cues ?? [],
+            pages: message.pages ?? [], cueMode: message.cueMode,
+            cues: message.cues ?? [],
             thumbnails: message.thumbnails ?? [], activePlayers: message.activePlayers ?? [],
           },
         }));
@@ -486,6 +542,43 @@ function handleBridgeMessage(raw: string) {
             id: "BRIGHT", sourceId: "BRIGHT",
             value: Math.max(0, Math.min(127, Math.round(value * 127 / 100))),
           }];
+        } else if (key.startsWith("/beyond-studio/query/performer-pause-")) {
+          const active = value > 0.5;
+          controls = [{
+            id: "MASTER-3", sourceId: "MASTER-PAUSE",
+            active, value: active ? 127 : 0,
+            color: feedbackColor("MASTER-PAUSE", active),
+          }];
+        } else if (key.startsWith("/beyond-studio/query/performer-gridmode-")) {
+          window.dispatchEvent(new CustomEvent("beyond-native-grid-mode", {
+            detail: { mode: Math.round(value) },
+          }));
+        } else if (key.startsWith("/beyond-studio/query/performer-layer-")) {
+          if (value >= 1 && value <= 4 && Number.isInteger(value)) {
+            activeControlLayer = value as Layer;
+            window.dispatchEvent(new CustomEvent("beyond-native-layer", {
+              detail: { layer: value },
+            }));
+          }
+        } else {
+          // The native numbers are displayed as-is; MIDI ranges for these
+          // Performer Console controls are not automatically interchangeable.
+          const native: Record<string, string> = {
+            speed: "LIVE-E1", hue: "LIVE-E6", saturation: "LIVE-E7",
+            anim: "ANIM", zoom: "SIZE", points: "POINTS", scan: "LIVE-E8",
+            clockshift: "LIVE-E3", beambrush: "BRUSH",
+          };
+          const name = key.split("/performer-")[1]?.split("-")[0];
+          if (name && native[name] && Number.isFinite(value)) {
+            const scaled = name === "anim" ? value * 127 / 400
+              : name === "scan" ? (value - 10) * 127 / 190
+              : name === "zoom" || name === "points" || name === "beambrush" ? value * 127 / 100
+              : undefined;
+            controls = [{
+              id: native[name], sourceId: native[name], nativeValue: value,
+              ...(scaled === undefined ? {} : { value: Math.max(0, Math.min(127, Math.round(scaled))) }),
+            }];
+          }
         }
         if (controls.length) {
           cacheFeedback(controls);
@@ -559,7 +652,7 @@ function connectDirect() {
       if (isNativeBridge()) {
         queryNativeLiveState();
         if (laserEnabledTimer) clearInterval(laserEnabledTimer);
-        laserEnabledTimer = setInterval(queryNativeLiveState, 1000);
+        laserEnabledTimer = setInterval(queryNativeLiveState, 1500);
       }
     };
 
@@ -568,10 +661,14 @@ function connectDirect() {
     };
 
     socket.onerror = () => {
+      updateEngineState(false);
       dispatchTransportState("disconnected");
     };
 
     socket.onclose = () => {
+      for (const done of commandPending.values()) done(false);
+      commandPending.clear();
+      updateEngineState(false);
       cueRequest = null;
       frameRequest = null;
       if (laserEnabledTimer) clearInterval(laserEnabledTimer);
@@ -736,6 +833,30 @@ export function sendControlEvent(
   value: number,
   layer: Layer,
 ): boolean {
+  // These commands have a known BEYOND native path. Do not route them through
+  // an unrelated MIDI map or claim success from a momentary button echo.
+  if (isNativeBridge()) {
+    if (uiId === "MASTER-2" || uiId === "MASTER-3" || uiId === "MASTER-4"
+        || uiId === "TOOL-5" || uiId === "TOOL-6") {
+      if (type !== "controlDown") return type === "controlUp" || type === "controlCancel";
+      if (uiId === "MASTER-2") return sendNativeCommand("setBlackout", true);
+      if (uiId === "MASTER-3") {
+        return sendNativeCommand("setPause", getControlFeedback("MASTER-3")?.active !== true);
+      }
+      if (uiId === "MASTER-4") {
+        return sendNativeCommand("setOutputEnabled", getControlFeedback("MASTER-4")?.active !== true);
+      }
+      if (uiId === "TOOL-5") return sendNativeCommand("setCueMode", "one");
+      if (uiId === "TOOL-6") return sendNativeCommand("setCueMode", "multi");
+    }
+    if (uiId === "LIVE-E8") {
+      if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
+      if (type !== "controlChange") return false;
+      return sendNativeCommand("setLiveControl", {
+        key: "scanRate", value: 10 + Math.max(0, Math.min(127, value)) * 190 / 127,
+      });
+    }
+  }
   const controlId = uiIdToControlId(uiId, layer);
   if (!controlId) return false;
 

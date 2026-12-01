@@ -7,7 +7,9 @@ import {
   queryNativeCuePage,
   queryNativeCueFrame,
   replayFeedback,
+  setActiveControlLayer,
   sendControlEvent,
+  sendNativeCommand,
   type FeedbackItem,
   type NativeCuePage,
 } from "./bridge-transport";
@@ -72,11 +74,13 @@ function Pad({
 
   const isPressed = held.size > 0;
   const feedbackKnown = feedback !== null;
-  const feedbackState = feedback?.state;
-  const feedbackActive = feedback?.active === true || feedbackState === "playing";
-  const feedbackVisible =
-    feedbackActive || feedbackState === "used" || feedbackState === "focused";
-  const localActive = active || isPressed || (!feedbackKnown && latched);
+  // The native BEYOND player list overrides transient MIDI key feedback.
+  const feedbackState = cue ? (cuePlaying ? "playing" : "empty") : feedback?.state;
+  const feedbackActive = cue ? cuePlaying : feedback?.active === true || feedbackState === "playing";
+  const feedbackVisible = cue ? cuePlaying
+    : feedbackActive || feedbackState === "used" || feedbackState === "focused";
+  const localActive = cue ? cuePlaying || isPressed
+    : active || isPressed || (!feedbackKnown && latched);
 
   const fallbackFeedbackColor =
     id === "MASTER-2" || id === "MASTER-4"
@@ -127,7 +131,9 @@ function Pad({
       next.add(e.pointerId);
       return next;
     });
-    if (mode === "toggle" && !onPress && !feedbackKnown) setLatched((v) => !v);
+    if (mode === "toggle" && !onPress && !feedbackKnown && id !== "MASTER-3" && id !== "MASTER-4") {
+      setLatched((v) => !v);
+    }
     onPress?.();
     onEvent("controlDown", id, 127, e.pointerId);
   };
@@ -277,13 +283,16 @@ function EndlessEncoder({
 }) {
   const LED_COUNT = 19;
   const [value, setValue] = useState(initial);
+  const [nativeValue, setNativeValue] = useState<number | null>(null);
   const [touching, setTouching] = useState(false);
   const valueRef = useRef(initial);
   const active = useRef<Map<number, { startY: number; startValue: number }>>(new Map());
   const lastTap = useRef(0);
 
   const applyFeedback = useCallback((item: FeedbackItem | undefined) => {
-    if (!item || typeof item.value !== "number" || active.current.size > 0) return;
+    if (!item) return;
+    if (typeof item.nativeValue === "number") setNativeValue(item.nativeValue);
+    if (typeof item.value !== "number" || active.current.size > 0) return;
     const next = clamp(Math.round(item.value), 0, 127);
     valueRef.current = next;
     setValue(next);
@@ -373,7 +382,9 @@ function EndlessEncoder({
         </div>
         <div className="enc-cap" />
       </div>
-      <span>{label}</span>
+      <span>{label}{nativeValue === null ? "" : " " + nativeValue.toFixed(
+        Number.isInteger(nativeValue) ? 0 : 2
+      )}</span>
     </div>
   );
 }
@@ -392,11 +403,14 @@ function VerticalFader({
   onEvent: EventSink;
 }) {
   const [value, setValue] = useState(initial);
+  const [nativeValue, setNativeValue] = useState<number | null>(null);
   const valueRef = useRef(initial);
   const active = useRef<Map<number, { grabOffset: number }>>(new Map());
 
   const applyFeedback = useCallback((item: FeedbackItem | undefined) => {
-    if (!item || typeof item.value !== "number" || active.current.size > 0) return;
+    if (!item) return;
+    if (typeof item.nativeValue === "number") setNativeValue(item.nativeValue);
+    if (typeof item.value !== "number" || active.current.size > 0) return;
     const next = clamp(Math.round(item.value), 0, 127);
     valueRef.current = next;
     setValue(next);
@@ -482,7 +496,9 @@ function VerticalFader({
         {variant === "color" ? <div className="rainbow" /> : null}
         <div className="fader-cap" style={{ top: `${100 - pct}%` }}><i /></div>
       </div>
-      <span>{label}</span>
+      <span>{label}{nativeValue === null ? "" : " " + nativeValue.toFixed(
+        Number.isInteger(nativeValue) ? 0 : 2
+      )}</span>
     </div>
   );
 }
@@ -536,7 +552,10 @@ export default function Home() {
   const playbackStarted = useRef<Map<string, number>>(new Map());
   const activePlayers = useRef<{ page: number; slot: number }[]>([]);
   const activePointers = useRef<Map<number, string>>(new Map());
+  const nativePagePointers = useRef<Set<number>>(new Set());
   const [activeCount, setActiveCount] = useState(0);
+  const [engineOnline, setEngineOnline] = useState(false);
+  const [gridMode, setGridMode] = useState<number | null>(null);
   const [transport, setTransport] = useState<{
     active: TransportName;
     usb: string;
@@ -555,11 +574,26 @@ export default function Home() {
       });
     };
 
+    const engineHandler = (event: Event) => {
+      setEngineOnline((event as CustomEvent<{online:boolean}>).detail.online);
+    };
+    const modeHandler = (event: Event) => {
+      setGridMode((event as CustomEvent<{mode:number}>).detail.mode);
+    };
+    const layerHandler = (event: Event) => {
+      setLayer((event as CustomEvent<{layer:Layer}>).detail.layer);
+    };
+    window.addEventListener("beyond-native-grid-mode", modeHandler as EventListener);
+    window.addEventListener("beyond-native-layer", layerHandler as EventListener);
     window.addEventListener("beyond-transport-state", transportHandler as EventListener);
+    window.addEventListener("beyond-engine-state", engineHandler as EventListener);
     window.setTimeout(replayFeedback, 0);
 
     return () => {
       window.removeEventListener("beyond-transport-state", transportHandler as EventListener);
+      window.removeEventListener("beyond-engine-state", engineHandler as EventListener);
+      window.removeEventListener("beyond-native-grid-mode", modeHandler as EventListener);
+      window.removeEventListener("beyond-native-layer", layerHandler as EventListener);
     };
   }, []);
 
@@ -636,6 +670,24 @@ export default function Home() {
     if (type === "controlDown") activePointers.current.set(pointerId, id);
     if (type === "controlUp" || type === "controlCancel") activePointers.current.delete(pointerId);
     setActiveCount(activePointers.current.size);
+    if (id === "TOOL-4" || id === "TOOL-8") {
+      if (type !== "controlDown" && nativePagePointers.current.delete(pointerId)) return;
+      if (type === "controlDown") {
+        const maximum = nativeCue?.pageCount || 999;
+        const next = Math.max(1, Math.min(maximum,
+          cuePage + (id === "TOOL-8" ? 1 : -1)));
+        if (next === cuePage) return;
+        const native = sendNativeCommand("setPage", next, (ack) => {
+          if (!ack) return;
+          window.localStorage.setItem("beyondActivePage", String(next));
+          setCuePage(next);
+        });
+        if (native) {
+          nativePagePointers.current.add(pointerId);
+          return;
+        }
+      }
+    }
     const sent = sendControlEvent(type, id, value, layer);
     if (sent && type === "controlDown" && (id === "TOOL-4" || id === "TOOL-8")) {
       setCuePage((previous) => {
@@ -645,7 +697,7 @@ export default function Home() {
         return next;
       });
     }
-  }, [layer, nativeCue?.pageCount]);
+  }, [layer, cuePage, nativeCue?.pageCount]);
 
   const cueImages = new Map((nativeCue?.thumbnails ?? []).map(
     (item) => [item.slot, "data:image/png;base64," + item.pngBase64],
@@ -729,7 +781,7 @@ export default function Home() {
           {[1,2,3,4].map((n) => (
             <div className="named-key" key={n}>
               <span>Layer {n}</span>
-              <Pad id={`LAYER-${n}`} active={layer === n} onPress={() => setLayer(n as Layer)} onEvent={onEvent}/>
+              <Pad id={`LAYER-${n}`} active={layer === n} onPress={() => { setLayer(n as Layer); setActiveControlLayer(n as Layer); }} onEvent={onEvent}/>
               <small>{LAYER_NAMES[n as Layer]}</small>
             </div>
           ))}
@@ -769,7 +821,13 @@ export default function Home() {
           {["Toggle","Restart","Flash","Page Up","One Cue","Multi Cue","Groups","Page Down"].map((label, i) => (
             <div className="tool-key" key={label}>
               <span>{label}</span>
-              <Pad id={`TOOL-${i+1}`} mode={i === 0 ? "toggle" : "momentary"} onEvent={onEvent}/>
+              <Pad id={`TOOL-${i+1}`} mode={i === 0 ? "toggle" : "momentary"}
+                active={i === 0 ? gridMode === 3
+                  : i === 1 ? gridMode === 4
+                  : i === 2 ? gridMode === 1 || gridMode === 2
+                  : i === 4 ? nativeCue?.cueMode === "single"
+                  : i === 5 ? nativeCue?.cueMode === "multi" : false}
+                onEvent={onEvent}/>
             </div>
           ))}
         </div>
@@ -812,7 +870,7 @@ export default function Home() {
 
       <div className="status">
         LAYER {layer} · {LAYER_NAMES[layer]} · {activeCount} TOUCH ·
-        TRANSPORT {transport.active ? transport.active.toUpperCase() : "OFF"} ·
+        BEYOND {engineOnline ? "ONLINE" : "OFFLINE"} · TRANSPORT {transport.active ? transport.active.toUpperCase() : "OFF"} ·
         USB {transport.usb.toUpperCase()} · WIFI {transport.wifi.toUpperCase()}
       </div>
     </main>

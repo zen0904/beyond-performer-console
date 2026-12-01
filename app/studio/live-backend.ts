@@ -61,8 +61,10 @@ function blankStudio(countP = 1, countZ = 1): StudioState {
 function bridgeUrl() {
   const url = new URLSearchParams(window.location.search).get("bridge");
   if (url) return url;
-  const ip = window.location.hostname.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
-  return "ws://" + ip + ":8766/ws";
+  const host = window.location.hostname;
+  const target = host.startsWith("100.") ? host
+    : host.startsWith("10.0.0.") ? "10.0.0.43" : "192.168.0.135";
+  return "ws://" + target + ":8766/ws";
 }
 
 export class LiveBackend implements Backend {
