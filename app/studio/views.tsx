@@ -227,15 +227,19 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
         <div className="seg">
           {(["store", "update", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
             <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>
-              {be.name === "Windows / BEYOND native" && (m === "store" || m === "update")
-                ? (m === "store" ? "Studio Store" : "Studio Update") : cap1(m)}
+              {be.name === "Windows / BEYOND native"
+                ? m === "rename" ? "Native Rename"
+                  : ["store", "update", "delete", "move", "copy"].includes(m) ? "Studio " + cap1(m)
+                  : cap1(m)
+                : cap1(m)}
             </Btn>
           ))}
         </div>
         <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>Stop All</Btn>
       </div>
-      {be.name === "Windows / BEYOND native" && (mode === "store" || mode === "update") &&
-        <div className="mode-banner">Studio Programmer only — this does not create or overwrite a native BEYOND Cue</div>}
+      {be.name === "Windows / BEYOND native" &&
+        ["store", "update", "delete", "move", "copy"].includes(mode) &&
+        <div className="mode-banner">Studio Programmer only — this action does not modify the native BEYOND Cue. Native Rename writes the real Cue caption.</div>}
       {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
       <div className="cuegrid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {cues.map((c) => {

@@ -89,6 +89,28 @@ export class LiveBackend implements Backend {
   private laserEnabledQueries = new Set<string>();
   private cuePages = new Set<number>();
   private fxNameQueries = new Map<string, { layer: number; slot: number }>();
+  private pageReadbacks = new Map<string, (index: number) => void>();
+
+  private readNativePageIndex(): Promise<number> {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error("BEYOND bridge offline during page readback"));
+    }
+    const requestId = this.clientTag + "_page_" + (++this.seq);
+    return new Promise((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        this.pageReadbacks.delete(requestId);
+        reject(new Error("BEYOND did not return native Grid.PageIndex"));
+      }, 2200);
+      this.pageReadbacks.set(requestId, (index) => {
+        window.clearTimeout(timeout);
+        resolve(index);
+      });
+      this.socket!.send(JSON.stringify({
+        protocol: PROTOCOL, type: "queryObject", requestId,
+        property: "Grid.PageIndex",
+      }));
+    });
+  }
 
   private ensureCuePage(page: number, slots = 40) {
     const base = this.state.cues[0];
@@ -653,6 +675,12 @@ export class LiveBackend implements Backend {
       const tail = item.key.slice(prefix.length);
       const requestId = tail.split("/")[0];
       if (!requestId.startsWith(this.clientTag + "_")) continue;
+      const nativePage = this.pageReadbacks.get(requestId);
+      if (nativePage && typeof item.value === "number" && Number.isInteger(item.value)) {
+        this.pageReadbacks.delete(requestId);
+        nativePage(item.value);
+        continue;
+      }
 
       // The BEYOND Object Tree exposes WS.<page>.<slot>.Caption as OSC text.
       // Keep authoritative labels, rather than pretending every Cue is "Cue N".
@@ -844,9 +872,30 @@ export class LiveBackend implements Backend {
     switch (cmd.t) {
       case "selectLasers": case "saveGroup": case "setPosition": case "setAttr":
       case "applyPreset": case "storePreset": case "presetOp": case "movePreset":
-      case "cueOp": case "focusCue": case "setLaserZones":
+      case "focusCue": case "setLaserZones":
       case "undo": case "redo": case "clear": case "clearAll":
         await this.programmer(cmd); return;
+      case "cueOp": {
+        if (cmd.op === "rename") {
+          if (!cmd.name?.trim()) throw new Error("Native Cue caption cannot be empty");
+          // The same native setter as the Cue Editor: the programmer's
+          // local-only rename never changed the actual BEYOND Grid.
+          await this.request("setCueCaption", {
+            page: cmd.page, slot: cmd.slot, caption: cmd.name,
+          });
+          // BEYOND is authoritative: don't paint the local name until the
+          // original Cue grid reports the changed caption.
+          await this.request("queryCue", {
+            page: cmd.page, slot: cmd.slot, kind: "caption",
+          });
+          await this.syncNativeThumbnails(cmd.page);
+          return;
+        }
+        // Store / Update and local operations still manage the Studio
+        // programmer only, not a native BEYOND Cue.
+        await this.programmer(cmd);
+        return;
+      }
       case "previewFxFrame": {
         if (this.fxPreviewBusy) return;
         if (!this.state.shapes.length) {
@@ -1036,13 +1085,40 @@ export class LiveBackend implements Backend {
         }
         break;
       case "setCueMode": await c("setCueMode", cmd.mode === "single" ? "one" : "multi"); break;
-      case "setPage":
-        await c("setPage", cmd.page);
+      case "setPage": {
+        // The native OSC Object Tree ACK alone is not a page change: on
+        // BEYOND 5.5, writing a lower Grid.PageIndex sometimes does nothing.
+        // Verify the actual value and fall back to BEYOND Talk navigation.
+        const target = cmd.page - 1;
+        if (target < 0 || target >= this.state.workspace.pages.length) {
+          throw new Error("BEYOND page outside native Workspace");
+        }
+        let actual = await this.readNativePageIndex();
+        if (actual !== target) {
+          await this.request("setObject", {
+            property: "Grid.PageIndex", value: target,
+          });
+          actual = await this.readNativePageIndex();
+        }
+        // Native SelectNext/PrevPageGrid1 is the reliable route when the
+        // direct setter reports success but the BEYOND Grid did not move.
+        let steps = 0;
+        while (actual !== target && steps++ < this.state.workspace.pages.length) {
+          const direction = target > actual ? "next" : "prev";
+          await c("navigatePage", direction);
+          const readback = await this.readNativePageIndex();
+          if (readback === actual) {
+            throw new Error("BEYOND did not change native Grid page");
+          }
+          actual = readback;
+        }
+        if (actual !== target) throw new Error("BEYOND native page did not match requested page");
         window.localStorage.setItem("beyondActivePage", String(cmd.page));
         this.ensureCuePage(cmd.page);
         this.loadCuePage(cmd.page);
         void this.pollLiveCue();
         break;
+      }
       case "setZoneGeometry": await c("setZoneGeometry", { zone: cmd.zone, key: cmd.key, value: cmd.value }); break;
       case "setZoneMesh": {
         const z = this.state.zones.find((x) => x.id === cmd.zone);
