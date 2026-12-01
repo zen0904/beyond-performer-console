@@ -899,7 +899,7 @@ body {
 /* Native BEYOND Cue previews — same Rust MoboLaser reader as Studio. */
 .mode-switch-top{
   position:fixed;z-index:100;top:max(31px, calc(env(safe-area-inset-top) + 7px));
-  right:max(12px, env(safe-area-inset-right));min-height:33px;
+  left:max(12px, env(safe-area-inset-left));right:auto;min-height:33px;
   display:inline-flex;align-items:center;justify-content:center;padding:6px 14px;
   background:#1b4562;border:1px solid #76c9f3;border-radius:7px;
   box-shadow:0 2px 10px #000a;color:#fff;text-decoration:none;
@@ -912,15 +912,15 @@ body {
 .grid1 .pad.native-cue::after{display:none !important}
 .grid1 .pad.native-cue::before{pointer-events:none}
 .grid1 .pad.native-cue .native-cue-image{
-  position:absolute;z-index:2;top:0;left:0;width:100%;height:calc(100% - 15px);
+  position:absolute;z-index:2;top:0;left:0;width:100%;height:calc(100% - 10px);
   object-fit:contain;pointer-events:none;
 }
 .grid1 .pad.native-cue > .native-cue-name{
   position:absolute;z-index:4;top:auto !important;bottom:0;left:0;
-  width:100%;height:15px;transform:none !important;
+  width:100%;height:10px;transform:none !important;
   display:block;overflow:hidden;text-overflow:ellipsis;
-  padding:2px 3px;background:#264b7a;color:#f4f7ff !important;
-  font:600 clamp(7px,.7vw,11px)/11px Arial,Helvetica,sans-serif !important;
+  padding:0 2px;background:#264b7a;color:#f4f7ff !important;
+  font:600 clamp(6px,.52vw,8px)/10px Arial,Helvetica,sans-serif !important;
   white-space:nowrap;text-align:center;pointer-events:none;
 }
 .grid1 .pad.native-cue:not(:has(.native-cue-image)) > .native-cue-name:empty{display:none}
