@@ -186,10 +186,16 @@ impl BeyondBackend {
         let name = file.to_str().ok_or_else(|| {
             SendError::Transport("Native Cue import path is not UTF-8".into())
         })?;
-        if name.contains('"') || name.contains('\n') || name.contains('\n') {
+        if name.contains('"') || name.contains('\n') || name.contains('\r') {
             return Err(SendError::Transport("Invalid native Cue import path".into()));
         }
-        self.talk_command(&format!("SetPage {page}"))?;
+        // BEYOND LoadCue imports to the CURRENT focused Cue, not necessarily
+        // the one whose Selected flag was last toggled. Set the PangoScript
+        // grid context, absolute page and focused cell first; never rely
+        // on the old SetPage OSC ACK (it can leave Grid.PageIndex unchanged).
+        self.talk_command("SelectGrid 1")?;
+        self.talk_command(&format!("SelectPage {page}"))?;
+        self.talk_command(&format!("FocusCellIndex {slot}"))?;
         self.talk_command(&format!("SelectCue {page},{slot},1"))?;
         self.talk_command(&format!("LoadCue \"{name}\""))
     }
