@@ -751,34 +751,128 @@ function warp(g: ZoneGeometry, p: Vec2): Vec2 {
 
 // Renders BEYOND's actual free-form Mesh node coordinates, not Studio's
 // simplified local warp/mesh approximation. Native nodes use signed 16-bit XY.
-function NativeMeshPreview({ mesh }: {
+function NativeMeshPreview({ mesh, onPoint, onSelect, selected, large }: {
   mesh: { cols: number; rows: number; points: Vec2[] };
+  onPoint?: (index: number, point: Vec2) => void;
+  onSelect?: (index: number) => void;
+  selected?: number;
+  large?: boolean;
 }) {
-  const { cols, rows, points } = mesh;
-  if (cols < 2 || rows < 2 || points.length !== cols * rows) return null;
-  const p = (index: number) => {
-    const point = points[index];
-    return String(point.x / 32767) + "," + String(-point.y / 32767);
+  const { cols, rows } = mesh;
+  const svg = useRef<SVGSVGElement>(null);
+  const pointer = useRef<{ id: number; index: number } | null>(null);
+  const pending = useRef<Vec2 | null>(null);
+  const [draft, setDraft] = useState<{ index: number; point: Vec2 } | null>(null);
+  if (cols < 2 || rows < 2 || mesh.points.length !== cols * rows) return null;
+  const points = mesh.points.map((p, index) => index === draft?.index ? draft.point : p);
+  const normalized = (e: PointerEvent<SVGSVGElement>): Vec2 => {
+    const rect = svg.current!.getBoundingClientRect();
+    return {
+      x: (((e.clientX - rect.left) / rect.width) * 2.3 - 1.15) * 32767,
+      y: (1.15 - ((e.clientY - rect.top) / rect.height) * 2.3) * 32767,
+    };
   };
+  const down = (e: PointerEvent<SVGSVGElement>) => {
+    if (!onPoint || !(e.target as Element).hasAttribute("data-native-node")) return;
+    const index = Number((e.target as Element).getAttribute("data-native-node"));
+    if (!Number.isInteger(index) || index < 0 || index >= points.length) return;
+    pointer.current = { id: e.pointerId, index };
+    pending.current = points[index];
+    onSelect?.(index);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+  const move = (e: PointerEvent<SVGSVGElement>) => {
+    if (pointer.current?.id !== e.pointerId) return;
+    const point = normalized(e);
+    pending.current = point;
+    setDraft({ index: pointer.current.index, point });
+  };
+  const up = (e: PointerEvent<SVGSVGElement>) => {
+    const active = pointer.current;
+    if (!active || active.id !== e.pointerId) return;
+    pointer.current = null;
+    const point = pending.current;
+    pending.current = null;
+    setDraft(null);
+    if (point && e.type !== "pointercancel") {
+      const original = mesh.points[active.index];
+      if (Math.abs(point.x - original.x) > .01 ||
+          Math.abs(point.y - original.y) > .01) onPoint?.(active.index, point);
+    }
+  };
+  const toString = (i: number) => String(points[i].x / 32767) + "," + String(-points[i].y / 32767);
   const lines = [
     ...Array.from({ length: rows }, (_, r) =>
-      Array.from({ length: cols }, (_, c) => p(r * cols + c)).join(" ")),
+      Array.from({ length: cols }, (_, c) => toString(r * cols + c)).join(" ")),
     ...Array.from({ length: cols }, (_, c) =>
-      Array.from({ length: rows }, (_, r) => p(r * cols + c)).join(" ")),
+      Array.from({ length: rows }, (_, r) => toString(r * cols + c)).join(" ")),
   ];
-  return <svg viewBox="-1.15 -1.15 2.3 2.3" style={{
-    display: "block", width: "100%", maxWidth: 340, aspectRatio: "1",
-    margin: "8px auto", background: "#080d17", border: "1px solid #384b59",
-    borderRadius: 6,
-  }} aria-label={"BEYOND original " + cols + " by " + rows + " mesh"}>
+  return <svg ref={svg} viewBox="-1.15 -1.15 2.3 2.3"
+    onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}
+    style={{
+      display: "block", width: "100%", maxWidth: large ? 540 : 340, aspectRatio: "1",
+      margin: "8px auto", background: "#080d17", border: "1px solid #384b59",
+      borderRadius: 6, touchAction: onPoint ? "none" : undefined,
+    }} aria-label={"BEYOND original " + cols + " by " + rows + " mesh"}>
     <rect x="-1" y="-1" width="2" height="2" fill="none"
       stroke="#4f687a" strokeDasharray=".045,.045" strokeWidth=".008"/>
     {lines.map((line, i) => <polyline key={i} points={line}
       fill="none" stroke="#47b5bf" strokeWidth=".013" opacity=".85"/>)}
-    {points.map((pt, i) => <circle key={i} cx={pt.x / 32767}
-      cy={-pt.y / 32767} r={Math.max(.011, Math.min(.025, .15 / Math.max(cols, rows)))}
-      fill="#b6fcf1" />)}
+    {points.map((pt, i) => <circle key={i} data-native-node={i}
+      cx={pt.x / 32767} cy={-pt.y / 32767}
+      r={selected === i ? .05 : .034} fill={selected === i ? "#ffffff" : "#b6fcf1"}
+      stroke={selected === i ? "#47b5bf" : "none"} strokeWidth=".012"/> )}
   </svg>;
+}
+
+function NativeMeshEditor({ mesh, zone, send }: {
+  mesh?: { cols: number; rows: number; points: Vec2[] };
+  zone: number;
+  send: (cmd: Command) => void;
+}) {
+  const [selection, setSelection] = useState(0);
+  if (!mesh) return <div className="mesh"><Btn onClick={() =>
+    send({ t: "queryZoneMeshNodes", zone })}>Read original BEYOND Mesh</Btn></div>;
+  const idx = Math.min(selection, mesh.points.length - 1);
+  const point = mesh.points[idx];
+  const write = (index: number, next: Vec2) => send({
+    t: "setZoneMeshNode", zone, col: index % mesh.cols,
+    row: Math.floor(index / mesh.cols), x: next.x, y: next.y,
+  });
+  return <div className="mesh">
+    <div className="tool-title">BEYOND Original Free-form Mesh · {mesh.cols} × {mesh.rows}</div>
+    <NativeMeshPreview mesh={mesh} large selected={idx}
+      onSelect={setSelection} onPoint={write} />
+    <div className="mesh-ctrls">
+      <div className="tool-title">
+        Node ({idx % mesh.cols + 1}, {Math.floor(idx / mesh.cols) + 1})
+      </div>
+      <div className="seg">
+        {(["x", "y"] as const).map(axis => <label key={axis} className="muted">
+          {axis.toUpperCase()} (%)
+          <input key={String(zone) + "-" + idx + "-" + axis + "-" + point[axis].toFixed(3)}
+            type="number" step="any" style={{ display: "block", width: 116 }}
+            defaultValue={(point[axis] / 32767 * 100).toFixed(3)}
+            onKeyDown={e => { if (e.key === "Enter") e.currentTarget.blur(); }}
+            onBlur={e => {
+              const next = e.currentTarget.valueAsNumber * 327.67;
+              e.currentTarget.value = (point[axis] / 32767 * 100).toFixed(3);
+              if (Number.isFinite(next) && Math.abs(next - point[axis]) > .01)
+                write(idx, { ...point, [axis]: next });
+            }} />
+        </label>)}
+      </div>
+      <div className="nudge">
+        <span/><Btn onClick={() => write(idx, { ...point, y: point.y + 81.9175 })}>▲</Btn><span/>
+        <Btn onClick={() => write(idx, { ...point, x: point.x - 81.9175 })}>◀</Btn>
+        <Btn onClick={() => send({ t: "queryZoneMeshNodes", zone })}>Read BEYOND</Btn>
+        <Btn onClick={() => write(idx, { ...point, x: point.x + 81.9175 })}>▶</Btn>
+        <span/><Btn onClick={() => write(idx, { ...point, y: point.y - 81.9175 })}>▼</Btn><span/>
+      </div>
+      <p className="muted">Drag a point to edit the original BEYOND Mesh.
+        Release to write the point and read its actual position back.</p>
+    </div>
+  </div>;
 }
 
 export function ZonePage({ s, send, be }: P) {
@@ -818,6 +912,9 @@ export function ZonePage({ s, send, be }: P) {
           </div>
           <CapBadge cap={cap(be, tab === "mesh" ? "zoneMesh" : "zoneGeometry")} />
         </div>
+        {tab === "mesh" && be.name === "Windows / BEYOND native"
+          ? <NativeMeshEditor key={zid} mesh={z.nativeMeshGrid} zone={zid} send={send} />
+          : <>
         <div className="routing-edit">
           <span className="re-label">Output to</span>
           {s.projectors.map((p) => (
@@ -864,7 +961,7 @@ export function ZonePage({ s, send, be }: P) {
           <Btn onClick={() => send({ t: "queryZoneMeshNodes", zone: zid })}>
             Read full original Mesh nodes
           </Btn>
-          {z.nativeMeshGrid && <>
+          {tab === "geometry" && z.nativeMeshGrid && <>
             <div className="muted" style={{ marginTop: 8 }}>
               Original Free-form Mesh: {z.nativeMeshGrid.cols} × {z.nativeMeshGrid.rows},
               {" "}{z.nativeMeshGrid.points.length} actual native nodes
@@ -977,6 +1074,7 @@ export function ZonePage({ s, send, be }: P) {
             </div>
           </div>
         ) : <MeshEditor key={zid} s={s} send={send} be={be} zone={zid} />}
+        </>}
       </div>
     </div>
   );

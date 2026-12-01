@@ -174,6 +174,14 @@ enum ClientPacket {
         field: String,
         value: f64,
     },
+    SetNativeZoneMeshNode {
+        request_id: String,
+        zone: u32,
+        col: u32,
+        row: u32,
+        x: f32,
+        y: f32,
+    },
     SetNativeZoneProjector {
         request_id: String,
         zone: u32,
@@ -2052,6 +2060,15 @@ fn handle_packet(
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }
         }
+        ClientPacket::SetNativeZoneMeshNode {
+            request_id, zone, col, row, x, y,
+        } => match cue_memory::set_native_zone_mesh_node(zone, col, row, x, y) {
+            Ok(mesh) => Some(ServerPacket::NativeZoneMesh {
+                protocol: PROTOCOL, request_id, zone,
+                cols: mesh.cols, rows: mesh.rows, points: mesh.points,
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
         ClientPacket::SetNativeZoneMeshCorner {
             request_id, zone, field, value,
         } => match cue_mobo::write_zone_mesh_corner(zone, &field, value, beyond_host) {

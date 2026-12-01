@@ -13,6 +13,7 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   colorCalibration: "writeOnly",
   shapeEditor: "writeOnly",
   fxEditor: "writeOnly",
+  zoneMesh: "supported",
   bam: "writeOnly",
   safety: "writeOnly",
 };
@@ -391,6 +392,10 @@ export class LiveBackend implements Backend {
   private async readNativeMeshNodes(zoneId: number) {
     const packet = await this.request("queryNativeZoneMesh",
       { zone: zoneId }, "nativeZoneMesh");
+    this.applyNativeMeshNodes(zoneId, packet);
+  }
+
+  private applyNativeMeshNodes(zoneId: number, packet: Packet) {
     const cols = Number(packet.cols), rows = Number(packet.rows);
     const nodes = packet.points as Array<{ x: number; y: number }> | undefined;
     if (!Number.isInteger(cols) || !Number.isInteger(rows)
@@ -1058,6 +1063,15 @@ export class LiveBackend implements Backend {
           zone: cmd.zone, field, value: cmd.value,
         }, "nativeZoneCalibration");
         this.applyNativeCalibration(cmd.zone, packet);
+        return;
+      }
+      case "setZoneMeshNode": {
+        const packet = await this.request("setNativeZoneMeshNode", {
+          zone: cmd.zone, col: cmd.col, row: cmd.row, x: cmd.x, y: cmd.y,
+        }, "nativeZoneMesh");
+        this.applyNativeMeshNodes(cmd.zone, packet);
+        // Keep the original MoboLaser Mesh corners in sync with FGeo, too.
+        await this.readNativeCalibration(cmd.zone);
         return;
       }
       case "setZoneMeshCorner": {
