@@ -11,6 +11,10 @@ use tungstenite::{connect, stream::MaybeTlsStream, Error, Message, WebSocket};
 
 type MoboSocket = WebSocket<MaybeTlsStream<TcpStream>>;
 static MOBO_SESSION: OnceLock<Mutex<Option<MoboSocket>>> = OnceLock::new();
+// The full Cue animation uses its own persistent MoboLaser socket, so 48
+// thumbnail requests never stall Studio calibration or the regular Cue preview.
+static MOBO_ANIM_SESSION: OnceLock<Mutex<Option<MoboSocket>>> = OnceLock::new();
+
 
 pub(crate) fn encode_base64(bytes: &[u8]) -> String {
     const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -445,6 +449,96 @@ where
             _ => {}
         }
     }
+}
+
+/// Render every populated Cue in a single native MoboLaser batch. Unlike
+/// individual HTTP/WS requests, one request burst returns the entire Grid
+/// together, preserving responsiveness of the separate control connection.
+pub fn read_animated_page(
+    page: u32, slots: &[u32], time_ms: u32, preview_slot: Option<u32>, host: &str,
+) -> Result<Vec<NativeCueImage>, String> {
+    if page == 0 || slots.iter().any(|&slot| slot == 0 || slot > 256) {
+        return Err("Native animation Cue page/slot is not 1-based".into());
+    }
+    if slots.is_empty() {
+        return Ok(Vec::new());
+    }
+    let lock = MOBO_ANIM_SESSION.get_or_init(|| Mutex::new(None));
+    let mut session = lock.lock().map_err(|e| e.to_string())?;
+    if session.is_none() {
+        *session = Some(connect_native(host)?);
+    }
+    let result = fetch_animated_page(
+        session.as_mut().unwrap(), page, slots, time_ms, preview_slot,
+    );
+    if result.is_err() {
+        *session = None;
+    }
+    result
+}
+
+fn fetch_animated_page(
+    ws: &mut MoboSocket, page: u32, slots: &[u32], time_ms: u32,
+    preview_slot: Option<u32>,
+) -> Result<Vec<NativeCueImage>, String> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let expected: BTreeSet<u32> = slots.iter().copied().collect();
+    let page_index = page - 1;
+    // In BEYOND 5.5, all cuethumb calls on a MoboLaser connection can be
+    // sent in one burst; one binary packet follows for every requested Cue.
+    for &slot in &expected {
+        request(ws, json!({
+            "Cmd":"cuethumb", "size":if preview_slot == Some(slot) {256} else {64},
+            "page":page_index, "cue":slot-1,
+            "time":time_ms, "backcolor":"$000000"
+        }))?;
+    }
+    let mut images = BTreeMap::<u32, NativeCueImage>::new();
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(3) && images.len() < expected.len() {
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                let bytes = bytes.as_ref();
+                if bytes.len() < 48
+                    || u32::from_le_bytes(bytes[0..4].try_into().unwrap()) != 0x1776_6554
+                    || u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as usize != bytes.len()
+                    || &bytes[40..48] != b"\x89PNG\r\n\x1a\n"
+                {
+                    continue;
+                }
+                let id = u32::from_le_bytes(bytes[32..36].try_into().unwrap());
+                let slot = (id >> 16) + 1;
+                if id & 0xffff != page_index || !expected.contains(&slot) {
+                    continue;
+                }
+                images.insert(slot, NativeCueImage {
+                    slot, png_base64: encode_base64(&bytes[40..]),
+                });
+            }
+            Ok(Message::Text(raw)) => {
+                if let Ok(packet) = serde_json::from_str::<Value>(&raw) {
+                    if packet["topic"] == "error" {
+                        return Err(format!("BEYOND Cue animation: {}", packet["text"]
+                            .as_str().unwrap_or("native animation unavailable")));
+                    }
+                }
+            }
+            Ok(Message::Ping(bytes)) => {
+                ws.send(Message::Pong(bytes)).map_err(|e| e.to_string())?;
+            }
+            Ok(Message::Close(_)) => return Err("BEYOND Cue animation socket closed".into()),
+            Err(Error::Io(ref error)) if matches!(
+                error.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+            ) => {}
+            Err(error) => return Err(format!("BEYOND Cue animation: {error}")),
+            _ => {}
+        }
+    }
+    if images.len() != expected.len() {
+        return Err(format!("BEYOND Cue animation returned {}/{} frames",
+            images.len(), expected.len()));
+    }
+    Ok(images.into_values().collect())
 }
 
 /// Render one native BEYOND Cue frame at a chosen timeline position.

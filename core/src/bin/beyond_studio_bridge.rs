@@ -107,6 +107,14 @@ enum ClientPacket {
         slot: u32,
         time_ms: u32,
     },
+    QueryNativeCueAnimatedPage {
+        request_id: String,
+        page: u32,
+        slots: Vec<u32>,
+        time_ms: u32,
+        #[serde(default)]
+        preview_slot: Option<u32>,
+    },
     QueryNativeCueRawFrames {
         request_id: String,
         page: u32,
@@ -416,6 +424,13 @@ enum ServerPacket {
         slot: u32,
         time_ms: u32,
         png_base64: String,
+    },
+    NativeCueAnimatedPage {
+        protocol: &'static str,
+        request_id: String,
+        page: u32,
+        time_ms: u32,
+        images: Vec<cue_native::NativeCueImage>,
     },
     NativeWorkspaceSaved {
         protocol: &'static str,
@@ -1744,6 +1759,16 @@ fn handle_packet(
         } => match cue_mobo::read_cue_frame(page, slot, time_ms, beyond_host) {
             Ok(png_base64) => Some(ServerPacket::NativeCueFrame {
                 protocol: PROTOCOL, request_id, page, slot, time_ms, png_base64,
+            }),
+            Err(error) => Some(error_packet(Some(request_id), error)),
+        },
+        ClientPacket::QueryNativeCueAnimatedPage {
+            request_id, page, slots, time_ms, preview_slot,
+        } => match cue_mobo::read_animated_page(
+            page, &slots, time_ms, preview_slot, beyond_host,
+        ) {
+            Ok(images) => Some(ServerPacket::NativeCueAnimatedPage {
+                protocol: PROTOCOL, request_id, page, time_ms, images,
             }),
             Err(error) => Some(error_packet(Some(request_id), error)),
         },

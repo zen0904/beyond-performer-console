@@ -488,6 +488,110 @@ export function queryNativeCuePage(page: number): boolean {
   }));
   return true;
 }
+// Full-grid native animation has its OWN WebSocket to the existing Rust Bridge.
+// A slow/failing thumbnail batch cannot block Flash CueDown/CueUp on the
+// primary control WebSocket. Native BEYOND supplies all images in one 8085 burst.
+export type NativeCueAnimationBatch = {
+  page: number;
+  timeMs: number;
+  frames: Map<number, string>;
+};
+
+export function startNativeCueAnimation(
+  page: number, slots: number[], currentPreviewSlot: () => number | null,
+): () => void {
+  if (typeof window === "undefined" || isRelayMode() || slots.length === 0) return () => {};
+  const url = directBridgeUrl();
+  if (!url || !url.includes(":8766/ws")) return () => {};
+
+  let stopped = false;
+  let ws: WebSocket | null = null;
+  let nextTimer: ReturnType<typeof setTimeout> | null = null;
+  let watchdog: ReturnType<typeof setTimeout> | null = null;
+  let inflight = false;
+  let lastSentAt = 0;
+  let requestNumber = 0;
+  const origin = performance.now();
+
+  const clearWait = () => {
+    if (nextTimer) clearTimeout(nextTimer);
+    if (watchdog) clearTimeout(watchdog);
+    nextTimer = null;
+    watchdog = null;
+  };
+  const later = (ms: number, callback: () => void) => {
+    if (nextTimer) clearTimeout(nextTimer);
+    if (!stopped) nextTimer = setTimeout(callback, ms);
+  };
+  const send = () => {
+    if (stopped || inflight || ws?.readyState !== WebSocket.OPEN) return;
+    inflight = true;
+    lastSentAt = performance.now();
+    ws.send(JSON.stringify({
+      protocol: "beyond-studio/v1",
+      type: "queryNativeCueAnimatedPage",
+      requestId: "live-animation-" + (++requestNumber),
+      page,
+      slots,
+      timeMs: Math.floor((lastSentAt - origin) % 60000),
+      previewSlot: currentPreviewSlot() ?? undefined,
+    }));
+    // If BEYOND is temporarily busy, reconnect just this animation channel.
+    // The main control channel remains entirely independent.
+    watchdog = setTimeout(() => {
+      if (!stopped && inflight) ws?.close();
+    }, 3500);
+  };
+  const connect = () => {
+    if (stopped) return;
+    try {
+      ws = new WebSocket(url);
+      ws.onopen = () => send();
+      ws.onmessage = (event) => {
+        let packet: {
+          type?: string; requestId?: string; page?: number; timeMs?: number;
+          images?: { slot: number; pngBase64: string }[]; error?: string;
+        };
+        try { packet = JSON.parse(String(event.data)); } catch { return; }
+        if (!packet.requestId?.startsWith("live-animation-")) return;
+        inflight = false;
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = null;
+        if (packet.type === "nativeCueAnimatedPage" && packet.page === page && packet.images) {
+          const frames = new Map(packet.images.map((item) => [item.slot, item.pngBase64]));
+          window.dispatchEvent(new CustomEvent<NativeCueAnimationBatch>(
+            "beyond-native-cue-animation", {
+              detail: { page, timeMs: packet.timeMs ?? 0, frames },
+            },
+          ));
+          // Full page at roughly 8 fps, BEYOND permitting. A slower response
+          // naturally lowers the rate rather than accumulating stale requests.
+          later(Math.max(0, 125 - (performance.now() - lastSentAt)), send);
+        } else {
+          // Preserve last good images when a native batch fails.
+          later(700, send);
+        }
+      };
+      ws.onerror = () => ws?.close();
+      ws.onclose = () => {
+        if (stopped) return;
+        clearWait();
+        inflight = false;
+        later(900, connect);
+      };
+    } catch {
+      later(900, connect);
+    }
+  };
+  connect();
+  return () => {
+    stopped = true;
+    clearWait();
+    ws?.close();
+    ws = null;
+  };
+}
+
 export function queryNativeCueFrame(page: number, slot: number, timeMs: number): boolean {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
   if (frameRequest && Date.now() - frameRequest.sentAt < 4000) return false;

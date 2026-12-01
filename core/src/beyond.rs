@@ -586,24 +586,19 @@ impl Backend for BeyondBackend {
             }
             Command::PlayCue { page, slot, action } => match action {
                 CueAction::Toggle => self.talk_command(&format!("ToggleCue {page},{slot}"))?,
-                CueAction::FlashOn => self.send_osc(
-                    "/beyond/general/CueDown",
-                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
-                )?,
-                CueAction::FlashOff => self.send_osc(
-                    "/beyond/general/CueUp",
-                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
-                )?,
-                CueAction::Restart => self.send_osc(
-                    "/beyond/general/RestartCue",
-                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
-                )?,
+                // BEYOND 5.5 OSC /general/CueDown translated these numbers
+                // as zero-based: {page=46,slot=1} actually started 47/2.
+                // PangoScript Talk is explicitly one-based and matches the
+                // native MoboLaser page/slot and the iPad grid.
+                CueAction::FlashOn => self.talk_command(
+                    &format!("CueDown {page},{slot}"))?,
+                CueAction::FlashOff => self.talk_command(
+                    &format!("CueUp {page},{slot}"))?,
+                CueAction::Restart => self.talk_command(
+                    &format!("RestartCue {page},{slot}"))?,
             },
             Command::StopCue { page, slot } => {
-                self.send_osc(
-                    "/beyond/general/StopCueNow",
-                    vec![OscArg::Int(*page as i32), OscArg::Int(*slot as i32)],
-                )?;
+                self.talk_command(&format!("StopCueNow {page},{slot}"))?;
             }
             Command::StopAll => self.send_osc("/beyond/general/StopAllNow", vec![])?,
             Command::SetCueMode(mode) => self.send_osc(
