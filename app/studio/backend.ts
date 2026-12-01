@@ -27,6 +27,7 @@ export type Command =
       x?: number; y?: number; z?: number;
       r?: number; g?: number; b?: number; blanked?: boolean }
   | { t: "insertNativeCuePoint" | "deleteNativeCuePoint"; page: number; slot: number; frame: number; point: number }
+  | { t: "queryNativeFxNames"; layer: number }
   | { t: "setCueMode"; mode: "single" | "multi" }
   | { t: "setShapes"; shapes: ShapeObj[] }
   | { t: "setFrame"; key: string; value: number }
@@ -170,6 +171,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
   const mapL = (ids: number[], f: (l: Laser) => Laser) =>
     s.lasers.map((l) => (ids.includes(l.id) ? f(l) : l));
   switch (c.t) {
+    case "queryNativeFxNames":
     case "previewNativeCueFrame":
     case "saveNativeWorkspace":
     case "loadNativeCuePoints":

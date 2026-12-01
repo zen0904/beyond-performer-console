@@ -17,7 +17,7 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   bam: "writeOnly",
   safety: "writeOnly",
 };
-const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame"]);
+const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame", "queryNativeFxNames"]);
 
 function blankStudio(countP = 1, countZ = 1): StudioState {
   const s = initialState();
@@ -88,6 +88,7 @@ export class LiveBackend implements Backend {
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
   private cuePages = new Set<number>();
+  private fxNameQueries = new Map<string, { layer: number; slot: number }>();
 
   private ensureCuePage(page: number, slots = 40) {
     const base = this.state.cues[0];
@@ -270,6 +271,10 @@ export class LiveBackend implements Backend {
       const nativeCue = /^WS\.(\d+)\.(\d+)\.(CueType|AnimationSpeed)$/.exec(data.property);
       if (nativeCue) this.cueQueries.set(requestId, { page: Number(nativeCue[1]) + 1, slot: Number(nativeCue[2]) + 1,
         kind: nativeCue[3] === "CueType" ? "cueType" : "animationSpeed" });
+      const fxName = /^FX\.(\d+)\.(\d+)\.Name$/.exec(data.property);
+      if (fxName) this.fxNameQueries.set(requestId, {
+        layer: Number(fxName[1]) + 1, slot: Number(fxName[2]) + 1,
+      });
       const zone = /^Zone\.(\d+)\.(Name|ProjectorIndex|SizeX|SizeY|PositionX|PositionY|Brightness)$/.exec(data.property);
       if (zone) this.zoneQueries.set(requestId, {
         id: Number(zone[1]) + 1,
@@ -648,6 +653,14 @@ export class LiveBackend implements Backend {
       // The BEYOND Object Tree exposes WS.<page>.<slot>.Caption as OSC text.
       // Keep authoritative labels, rather than pretending every Cue is "Cue N".
       if (typeof item.value === "string") {
+        const fx = this.fxNameQueries.get(requestId);
+        if (fx) {
+          this.fxNameQueries.delete(requestId);
+          state = { ...state, quickfx: state.quickfx.map((q) =>
+            q.layer === fx.layer && q.slot === fx.slot
+              ? { ...q, name: item.value as string, used: q.playing || (item.value as string).trim().length > 0 } : q) };
+          continue;
+        }
         const zone = this.zoneQueries.get(requestId);
         if (zone?.field === "Name") {
           this.zoneQueries.delete(requestId);
@@ -804,6 +817,11 @@ export class LiveBackend implements Backend {
       this.log("Offline: " + cmd.t);
       return;
     }
+    if (cmd.t === "queryNativeFxNames") {
+      // Query names without queueing them ahead of live controls.
+      void this.dispatch(cmd).catch((e: Error) => this.log(cmd.t + ": " + e.message));
+      return;
+    }
     this.queue = this.queue.then(() => this.dispatch(cmd)).catch((e: Error) => this.log(cmd.t + ": " + e.message));
   }
   private async command(op: string, args?: unknown) {
@@ -825,6 +843,22 @@ export class LiveBackend implements Backend {
       case "cueOp": case "focusCue": case "setLaserZones":
       case "undo": case "redo": case "clear": case "clearAll":
         await this.programmer(cmd); return;
+      case "queryNativeFxNames": {
+        // Native Object Tree names, one row at a time. The read is kept off
+        // the performance page until its FX panel is actually opened.
+        const layer = cmd.layer;
+        if (!Number.isInteger(layer) || layer < 1 || layer > 4) return;
+        for (let slot = 1; slot <= 16; slot++) {
+          try {
+            await this.request("queryObject", {
+              property: "FX." + (layer - 1) + "." + (slot - 1) + ".Name",
+            });
+          } catch (error) {
+            this.log("FX name " + layer + "/" + slot + ": " + (error as Error).message);
+          }
+        }
+        return;
+      }
       case "setCue": {
         if (cmd.patch.nativeBrightness !== undefined) {
           await this.request("setCueBrightness", {

@@ -111,8 +111,9 @@ export function AttributeBar({ s, send, be }: P) {
 const POOLS: PoolKind[] = ["position", "color", "shape", "fx", "zone", "output"];
 type PoolMode = "apply" | "store" | "update" | "delete" | "rename" | "move" | "copy";
 
-export function PresetPool({ s, send, columns = 6, slots = 24 }: P & { columns?: number; slots?: number }) {
-  const [kind, setKind] = useState<PoolKind>("position");
+export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & { columns?: number; slots?: number; fixedKind?: PoolKind }) {
+  const [chosenKind, setKind] = useState<PoolKind>("position");
+  const kind = fixedKind ?? chosenKind;
   const [mode, setMode] = useState<PoolMode>("apply");
   const [pick, setPick] = useState<number | null>(null);
   const [multi, setMulti] = useState<number[]>([]);
@@ -138,9 +139,9 @@ export function PresetPool({ s, send, columns = 6, slots = 24 }: P & { columns?:
   };
   return (
     <div className="pool">
-      <div className="pool-head">
+      {!fixedKind && <div className="pool-head">
         <Tabs items={POOLS.map((k) => [k, cap1(k)] as [PoolKind, string])} value={kind} onChange={(k) => { setKind(k); setPick(null); }} />
-      </div>
+      </div>}
       <div className="pool-modes">
         {(["store", "update", "delete", "rename", "move", "copy"] as PoolMode[]).map((m) => (
           <Btn key={m} on={mode === m} kind={m === "store" || m === "update" ? "store" : m === "delete" ? "danger" : undefined}
@@ -150,6 +151,8 @@ export function PresetPool({ s, send, columns = 6, slots = 24 }: P & { columns?:
         <Btn onClick={() => send({ t: "presetOp", kind, op: "release", id: 0 })}>Release</Btn>
       </div>
       {mode !== "apply" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a preset slot"}</div>}
+      {fixedKind === "position" && items.length === 0 &&
+        <div className="muted">No Studio Position presets yet. Aim / Fan on the stage, then Store a slot.</div>}
       <div className="pool-grid" style={{ gridTemplateColumns: `repeat(${columns}, 1fr)` }}>
         {Array.from({ length: Math.max(slots, ...items.map((i) => i.id)) }, (_, i) => i + 1).map((id) => {
           const p = items.find((x) => x.id === id);
@@ -223,11 +226,16 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
         </div>
         <div className="seg">
           {(["store", "update", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
-            <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>{cap1(m)}</Btn>
+            <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>
+              {be.name === "Windows / BEYOND native" && (m === "store" || m === "update")
+                ? (m === "store" ? "Studio Store" : "Studio Update") : cap1(m)}
+            </Btn>
           ))}
         </div>
         <Btn kind="danger" onClick={() => send({ t: "stopAll" })}>Stop All</Btn>
       </div>
+      {be.name === "Windows / BEYOND native" && (mode === "store" || mode === "update") &&
+        <div className="mode-banner">Studio Programmer only — this does not create or overwrite a native BEYOND Cue</div>}
       {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
       <div className="cuegrid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {cues.map((c) => {
@@ -514,6 +522,11 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
 export function QuickFxPool({ s, send, be }: P) {
   const layers = [...new Set(s.quickfx.map((q) => q.layer))];
   const [layer, setLayer] = useState(1);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  useEffect(() => {
+    if (be.name === "Windows / BEYOND native") sendRef.current({ t: "queryNativeFxNames", layer });
+  }, [be.name, layer]);
   const [focus, setFocus] = useState<number | null>(null);
   return (
     <div className="qfx">

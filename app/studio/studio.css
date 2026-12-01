@@ -471,3 +471,40 @@ button.st.out.on{box-shadow:none}
 /* Mode navigation shares the existing Studio status strip. */
 .studio .mode-switch-studio{flex-shrink:0;display:inline-flex;align-items:center;height:calc(30px*var(--u));padding:0 12px;border:1px solid var(--blue-line);border-radius:var(--r);background:var(--blue-bg);color:#fff;font-weight:700;font-size:.85em;text-decoration:none;touch-action:manipulation}
 .studio .mode-switch-studio:hover{background:var(--blue)}
+
+/* Program is one selection-first operating surface. Existing Stage/Pool/FX/Cue
+   components keep their original commands and native bridge feedback. */
+.program.workflow{grid-template-columns:calc(174px*var(--u)) minmax(270px,1fr) minmax(330px,0.78fr);grid-template-rows:minmax(0,1fr);}
+.flow-select,.flow-stage,.flow-tools{min-width:0;min-height:0;display:flex;flex-direction:column;gap:var(--gap)}
+.flow-select>.selbar{flex:1}
+.flow-section-title{height:35px;display:flex;align-items:center;padding:0 10px;color:var(--dim);font-weight:700;background:var(--panel)}
+.flow-context{display:flex;flex-wrap:wrap;align-content:center;align-items:center;gap:5px;min-height:35px;padding:5px 9px;background:var(--panel)}
+.flow-context>b{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.flow-context>span{font-size:.82em;padding:3px 6px;background:var(--panel2);color:var(--dim)}
+.flow-stage>.stage-wrap{flex:1}
+.flow-tools{background:var(--panel)}
+.flow-step-tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:2px;flex-shrink:0;padding:3px;background:var(--panel2)}
+.flow-step-tabs button{height:calc(35px*var(--u));font-size:.81em;background:var(--raise);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.flow-step-tabs button.on{background:var(--blue);color:#fff}
+.flow-tool-body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.flow-tool-body>.pool,.flow-tool-body>.qfx,.flow-tool-body>.cuegrid-wrap{flex:1;height:auto}
+.flow-tool-body>.attrbar{flex:1;min-height:0;overflow:auto}
+.flow-tool-body .encoders{grid-template-columns:repeat(2,minmax(0,1fr))}
+.studio.touch .flow-tool-body .encoders{grid-template-columns:repeat(2,minmax(0,1fr))}
+.flow-tool-body .encoder{min-width:0}
+.flow-tool-body .cuegrid{grid-auto-rows:minmax(62px,1fr)}
+.flow-tool-body .pool-grid{grid-auto-rows:minmax(54px,auto)}
+.flow-next{flex-shrink:0;background:var(--panel2);font-size:.8em;color:var(--dim);padding:8px;line-height:1.35}
+@media(max-width:1100px){
+  .program.workflow{grid-template-columns:calc(150px*var(--u)) minmax(250px,1fr) minmax(300px,.95fr)}
+  .flow-step-tabs button{font-size:.75em}
+}
+@media(max-width:800px){
+  .pagebody:has(.program.workflow){overflow:auto}
+  .program.workflow{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(260px,1fr) minmax(360px,1fr);height:auto;min-height:900px}
+  .flow-select>.selbar{max-height:185px}
+  .flow-select .sel-lasers{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .flow-select .sel-groups{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .flow-select .selbar>.btn.store{display:none}
+  .flow-tools{min-height:380px}
+}
