@@ -404,10 +404,14 @@ function queryNativeLiveState() {
     ["gridmode", "GetGrid1Mode"],
     ["layer", "GetMidiDeviceLayer"],
     ["page", "Grid.PageIndex"],
+    ["secondarypage", "Grid2.PageIndex"],
+    ["secondarymode", "GetGrid2Mode"],
     ["bpm", "Master.BPM"],
     ...Array.from({ length: 4 }, (_, i) => ["fxsel" + i, "Master.Fx" + (i + 1)]),
   ];
   const readback = [
+    ["sizex", "Master.SizeX"], ["sizey", "Master.SizeY"],
+    ["posx", "Master.PositionX"], ["posy", "Master.PositionY"],
     ...Array.from({ length: 8 }, (_, i) => ["channel" + (i + 1), "Channels." + (i + 1) + ".Value"]),
     ...Array.from({ length: 8 }, (_, i) => ["qf" + i, "QShift." + i + ".Action"]),
     ["speed", "Master.CueSpeed"],
@@ -612,6 +616,16 @@ function handleBridgeMessage(raw: string) {
               detail: { pageIndex: value },
             }));
           }
+        } else if (key.startsWith("/beyond-studio/query/performer-secondarypage-")) {
+          if (Number.isInteger(value) && value >= 0) {
+            window.dispatchEvent(new CustomEvent("beyond-native-secondary-page-index", {
+              detail: { pageIndex: value },
+            }));
+          }
+        } else if (key.startsWith("/beyond-studio/query/performer-secondarymode-")) {
+          window.dispatchEvent(new CustomEvent("beyond-native-secondary-grid-mode", {
+            detail: { mode: Math.round(value) },
+          }));
         } else if (key.startsWith("/beyond-studio/query/performer-bpm-")) {
           nativeBpm = value;
           window.dispatchEvent(new CustomEvent("beyond-native-bpm", {
@@ -648,8 +662,19 @@ function handleBridgeMessage(raw: string) {
             fxaction2: "FX-3", fxaction3: "FX-4",
           };
           const name = key.split("/performer-")[1]?.split("-")[0];
+          const geometry: Record<string, number> = {
+            sizex: 1, sizey: 2, posx: 3, posy: 4,
+          };
           const channel = /^channel([1-8])$/.exec(name || "");
-          if (channel) {
+          if (name && geometry[name] && activeControlLayer === 1) {
+            const id = "AUX-E" + geometry[name];
+            const scaled = name.startsWith("size")
+              ? value * 127 / 100 : (value + 100) * 127 / 200;
+            controls = [{
+              id, sourceId: id, nativeValue: value,
+              value: Math.max(0, Math.min(127, Math.round(scaled))),
+            }];
+          } else if (channel) {
             const index = Number(channel[1]);
             const id = index <= 4 ? "CH-" + index
               : activeControlLayer === 3 ? "AUX-E" + (index - 4) : null;
@@ -965,6 +990,16 @@ export function sendControlEvent(
     if (layerButton) {
       if (type === "controlDown") return sendNativeObject("Midi1.Layer", Number(layerButton[1]));
       return type === "controlUp" || type === "controlCancel";
+    }
+    const auxGeometry = layer === 1 ? /^AUX-E([1-4])$/.exec(uiId) : null;
+    if (auxGeometry) {
+      if (type === "controlDown" || type === "controlUp" || type === "controlCancel") return true;
+      if (type !== "controlChange") return false;
+      const properties = ["Master.SizeX", "Master.SizeY", "Master.PositionX", "Master.PositionY"];
+      const index = Number(auxGeometry[1]) - 1;
+      const normalized = Math.max(0, Math.min(127, value)) / 127;
+      return sendNativeObject(properties[index], index < 2 ? normalized * 100
+        : (normalized * 2 - 1) * 100);
     }
     const channel = /^CH-([1-4])$/.exec(uiId);
     const auxChannel = layer === 3 ? /^AUX-E([1-4])$/.exec(uiId) : null;

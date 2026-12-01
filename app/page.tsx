@@ -572,7 +572,11 @@ const AUX_BUTTON_LEGEND: Record<Layer, string> = {
 export default function Home() {
   const [layer, setLayer] = useState<Layer>(1);
   const [cuePage, setCuePage] = useState(1);
+  const [secondaryPage, setSecondaryPage] = useState(1);
+  const [secondaryGridMode, setSecondaryGridMode] = useState<number | null>(null);
+  const shownPage = layer === 4 ? secondaryPage : cuePage;
   const [nativeCue, setNativeCue] = useState<NativeCuePage | null>(null);
+  const [fixedKeys, setFixedKeys] = useState<NativeCuePage | null>(null);
   const [playingCues, setPlayingCues] = useState<{ page: number; slot: number }[]>([]);
   const [animatedFrames, setAnimatedFrames] = useState<Record<number, string>>({});
   const [previewSlot, setPreviewSlot] = useState<number | null>(null);
@@ -586,6 +590,7 @@ export default function Home() {
   const [activeCount, setActiveCount] = useState(0);
   const [engineOnline, setEngineOnline] = useState(false);
   const [gridMode, setGridMode] = useState<number | null>(null);
+  const shownMode = layer === 4 ? secondaryGridMode : gridMode;
   const [nativeBpm, setNativeBpm] = useState<number | null>(null);
   const [fxNames, setFxNames] = useState<Record<number, string>>({});
   const [fxSelected, setFxSelected] = useState<Record<number, number>>({});
@@ -613,6 +618,13 @@ export default function Home() {
     const modeHandler = (event: Event) => {
       setGridMode((event as CustomEvent<{mode:number}>).detail.mode);
     };
+    const secondaryPageHandler = (event: Event) => {
+      const index = (event as CustomEvent<{pageIndex:number}>).detail.pageIndex;
+      setSecondaryPage((current) => current === index + 1 ? current : index + 1);
+    };
+    const secondaryModeHandler = (event: Event) => {
+      setSecondaryGridMode((event as CustomEvent<{mode:number}>).detail.mode);
+    };
     const bpmHandler = (event: Event) => {
       setNativeBpm((event as CustomEvent<{bpm:number}>).detail.bpm);
     };
@@ -636,6 +648,8 @@ export default function Home() {
     window.addEventListener("beyond-native-bpm", bpmHandler as EventListener);
     window.addEventListener("beyond-native-layer", layerHandler as EventListener);
     window.addEventListener("beyond-native-page-index", pageHandler as EventListener);
+    window.addEventListener("beyond-native-secondary-page-index", secondaryPageHandler as EventListener);
+    window.addEventListener("beyond-native-secondary-grid-mode", secondaryModeHandler as EventListener);
     window.addEventListener("beyond-transport-state", transportHandler as EventListener);
     window.addEventListener("beyond-engine-state", engineHandler as EventListener);
     window.setTimeout(replayFeedback, 0);
@@ -648,6 +662,8 @@ export default function Home() {
       window.removeEventListener("beyond-native-bpm", bpmHandler as EventListener);
       window.removeEventListener("beyond-native-layer", layerHandler as EventListener);
       window.removeEventListener("beyond-native-page-index", pageHandler as EventListener);
+      window.removeEventListener("beyond-native-secondary-page-index", secondaryPageHandler as EventListener);
+      window.removeEventListener("beyond-native-secondary-grid-mode", secondaryModeHandler as EventListener);
     };
   }, []);
 
@@ -683,7 +699,7 @@ export default function Home() {
     setPreviewFrame(null);
     const onNativePage = (event: Event) => {
       const result = (event as CustomEvent<NativeCuePage>).detail;
-      if (result.page !== cuePage) return;
+      if (result.page !== shownPage) return;
       setNativeCue(result);
       activePlayers.current = result.activePlayers;
       setPlayingCues(result.activePlayers);
@@ -697,11 +713,11 @@ export default function Home() {
       const { page, slot, pngBase64 } = (event as CustomEvent<{
         page: number; slot: number; pngBase64: string
       }>).detail;
-      if (page === cuePage) {
+      if (page === shownPage) {
         setAnimatedFrames((prev) => ({ ...prev, [slot]: "data:image/png;base64," + pngBase64 }));
       }
     };
-    const tick = () => { queryNativeCuePage(cuePage); };
+    const tick = () => { if (layer === 1 || layer === 4) queryNativeCuePage(shownPage); };
     window.addEventListener("beyond-native-cue-page", onNativePage);
     window.addEventListener("beyond-native-cue-players", onPlayers);
     window.addEventListener("beyond-native-cue-frame", onFrame);
@@ -715,7 +731,7 @@ export default function Home() {
       window.removeEventListener("beyond-native-cue-frame", onFrame);
       window.removeEventListener("beyond-transport-state", tick);
     };
-  }, [cuePage]);
+  }, [shownPage, layer]);
 
   useEffect(() => {
     // A playing Cue's images are rendered by BEYOND at requested times.
@@ -723,7 +739,7 @@ export default function Home() {
     let roundRobin = 0;
     const timer = window.setInterval(() => {
       if (previewSlot !== null) return;
-      const running = activePlayers.current.filter((item) => item.page === cuePage);
+      const running = activePlayers.current.filter((item) => item.page === shownPage);
       const keys = new Set(running.map((item) => item.page + ":" + item.slot));
       for (const key of playbackStarted.current.keys()) {
         if (!keys.has(key)) playbackStarted.current.delete(key);
@@ -738,10 +754,32 @@ export default function Home() {
       }
       const item = running[roundRobin++ % running.length];
       const started = playbackStarted.current.get(item.page + ":" + item.slot) ?? Date.now();
-      queryNativeCueFrame(item.page, item.slot, (Date.now() - started) % 60000);
+      if (layer === 1 || layer === 4) {
+        queryNativeCueFrame(item.page, item.slot, (Date.now() - started) % 60000);
+      }
     }, 900);
     return () => window.clearInterval(timer);
-  }, [cuePage, previewSlot]);
+  }, [shownPage, layer, previewSlot]);
+
+  // Performer Layer 4's left 8x8 Grid2 is the independent, fixed first
+  // workspace page, even while its right Grid1 shows the selected secondary page.
+  useEffect(() => {
+    if (layer !== 4 || shownPage === 1) return;
+    const onPage = (event: Event) => {
+      const result = (event as CustomEvent<NativeCuePage>).detail;
+      if (result.page === 1) setFixedKeys(result);
+    };
+    const read = () => {
+      if (nativeCue?.page === shownPage && !fixedKeys) queryNativeCuePage(1);
+    };
+    window.addEventListener("beyond-native-cue-page", onPage);
+    read();
+    const timer = window.setInterval(read, 6500);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beyond-native-cue-page", onPage);
+    };
+  }, [layer, shownPage, nativeCue?.page, fixedKeys]);
 
   // Inspector reuses the Rust 256px cuethumb(time) renderer. It never triggers playback.
   useEffect(() => {
@@ -750,7 +788,7 @@ export default function Home() {
       const frame = (event as CustomEvent<{
         page: number; slot: number; timeMs?: number; pngBase64: string
       }>).detail;
-      if (frame.page === cuePage && frame.slot === previewSlot && frame.timeMs === previewTimeMs) {
+      if (frame.page === shownPage && frame.slot === previewSlot && frame.timeMs === previewTimeMs) {
         setPreviewFrame({ slot: frame.slot, timeMs: previewTimeMs,
           src: "data:image/png;base64," + frame.pngBase64 });
       }
@@ -758,7 +796,7 @@ export default function Home() {
     window.addEventListener("beyond-native-cue-frame", receive);
     // A previous playing-cue thumbnail may still be in flight when inspector opens.
     const timer = window.setInterval(() => {
-      if (queryNativeCueFrame(cuePage, previewSlot, previewTimeMs)) {
+      if (queryNativeCueFrame(shownPage, previewSlot, previewTimeMs)) {
         window.clearInterval(timer);
       }
     }, 220);
@@ -766,7 +804,13 @@ export default function Home() {
       window.clearInterval(timer);
       window.removeEventListener("beyond-native-cue-frame", receive);
     };
-  }, [cuePage, previewSlot, previewTimeMs]);
+  }, [shownPage, previewSlot, previewTimeMs]);
+
+  const keyPage = layer === 4 ? shownPage === 1 ? nativeCue : fixedKeys : null;
+  const keyImages = new Map((keyPage?.thumbnails ?? []).map(
+    (item) => [item.slot, "data:image/png;base64," + item.pngBase64],
+  ));
+  const keyNames = new Map((keyPage?.cues ?? []).map((item) => [item.slot, item]));
 
   const onEvent = useCallback<EventSink>((type, id, value, pointerId) => {
     if (type === "controlDown") activePointers.current.set(pointerId, id);
@@ -784,23 +828,43 @@ export default function Home() {
       }
       return;
     }
-    const cueButton = /^G1-(\d+)$/.exec(id);
-    if (cueButton && layer === 1 && nativeCue?.page === cuePage
-        && [1, 2, 3, 4].includes(gridMode ?? -1)) {
-      const slot = Number(cueButton[1]);
-      if (nativeCue.cues.find((item) => item.slot === slot)?.empty !== false) return;
+    if (fxButton && layer === 4 && keyPage?.page === 1) {
+      const slot = Number(fxButton[1]);
+      if (keyPage.cues.find((item) => item.slot === slot)?.empty !== false) return;
       if (type === "controlDown") {
-        const action = gridMode === 4 ? "restart"
-          : gridMode === 1 || gridMode === 2 ? "flashOn" : "toggle";
-        if (sendNativeCommand("playCue", { page: cuePage, slot, action })) {
+        const action = secondaryGridMode === 4 ? "restart"
+          : secondaryGridMode === 1 || secondaryGridMode === 2 ? "flashOn" : "toggle";
+        if (sendNativeCommand("playCue", { page: 1, slot, action })) {
           nativeCuePointers.current.add(pointerId);
           return;
         }
       }
       if ((type === "controlUp" || type === "controlCancel")
           && nativeCuePointers.current.delete(pointerId)) {
-        if (gridMode === 1 || gridMode === 2) {
-          sendNativeCommand("playCue", { page: cuePage, slot, action: "flashOff" });
+        if (secondaryGridMode === 1 || secondaryGridMode === 2) {
+          sendNativeCommand("playCue", { page: 1, slot, action: "flashOff" });
+        }
+        return;
+      }
+      return;
+    }
+    const cueButton = /^G1-(\d+)$/.exec(id);
+    if (cueButton && (layer === 1 || layer === 4) && nativeCue?.page === shownPage
+        && [1, 2, 3, 4].includes(shownMode ?? -1)) {
+      const slot = Number(cueButton[1]);
+      if (nativeCue.cues.find((item) => item.slot === slot)?.empty !== false) return;
+      if (type === "controlDown") {
+        const action = shownMode === 4 ? "restart"
+          : shownMode === 1 || shownMode === 2 ? "flashOn" : "toggle";
+        if (sendNativeCommand("playCue", { page: shownPage, slot, action })) {
+          nativeCuePointers.current.add(pointerId);
+          return;
+        }
+      }
+      if ((type === "controlUp" || type === "controlCancel")
+          && nativeCuePointers.current.delete(pointerId)) {
+        if (shownMode === 1 || shownMode === 2) {
+          sendNativeCommand("playCue", { page: shownPage, slot, action: "flashOff" });
         }
         return;
       }
@@ -817,17 +881,17 @@ export default function Home() {
       if (nativePagePointers.current.delete(pointerId)) return;
     }
     sendControlEvent(type, id, value, layer);
-  }, [layer, cuePage, gridMode, nativeCue, fxNames, fxSelected]);
+  }, [layer, cuePage, shownPage, shownMode, nativeCue, keyPage, fxNames, fxSelected, secondaryGridMode]);
 
   const cueImages = new Map((nativeCue?.thumbnails ?? []).map(
     (item) => [item.slot, "data:image/png;base64," + item.pngBase64],
   ));
   const cueNames = new Map((nativeCue?.cues ?? []).map((item) => [item.slot, item]));
-  const playingSlots = new Set(playingCues.filter((item) => item.page === cuePage).map((item) => item.slot));
+  const playingSlots = new Set(playingCues.filter((item) => item.page === shownPage).map((item) => item.slot));
   const previewSlots = nativeCue?.cues.filter((cue) => !cue.empty).map((cue) => cue.slot) ?? [];
   const selectedPreviewCue = nativeCue?.cues.find((cue) => cue.slot === previewSlot);
   const openPreview = () => {
-    const first = playingCues.find((item) => item.page === cuePage)?.slot
+    const first = playingCues.find((item) => item.page === shownPage)?.slot
       ?? previewSlots[0];
     if (first === undefined) return;
     setPreviewSlot(first);
@@ -842,16 +906,27 @@ export default function Home() {
 
   return (
     <main className="surface">
-      <a className="mode-switch-top" href="./studio.html?layout=touch">Studio 模式 ⇄</a>
-
       <section className="top-row">
+        <div className="console-brand" aria-label="BEYOND Performer Console">
+          <strong>BEYOND</strong>
+          <span>PERFORMER CONSOLE</span>
+        </div>
         <div className="aux-encoders">
-          <div className="caption">
-            AUX Encoders: <b style={{ fontSize: "1.12em" }}>{AUX_ENCODER_LEGEND[layer]}</b>
+          <div className="console-mode-actions" aria-label="介面模式">
+            <a className="console-mode-key" href="./studio.html?layout=touch" title="前往 Studio 編輯">
+              STUDIO
+            </a>
+            <button className="console-mode-key" type="button" title="放大預覽 BEYOND 原生 Cue"
+              disabled={(layer !== 1 && layer !== 4) || !nativeCue || previewSlots.length === 0}
+              onClick={openPreview}>
+              預覽
+            </button>
           </div>
+          <div className="caption" title={AUX_ENCODER_LEGEND[layer]}>AUX ENCODERS</div>
           {[1,2,3,4].map((n) => (
             <EndlessEncoder key={String(layer) + "-" + n} id={"AUX-E" + n}
-              label={layer === 3 ? "Channel " + (n + 4) : "AUX " + n}
+              label={layer === 1 ? ["Size X", "Size Y", "Position X", "Position Y"][n-1]
+                : layer === 3 ? "Channel " + (n + 4) : "AUX " + n}
               onEvent={onEvent}/>
           ))}
         </div>
@@ -874,6 +949,13 @@ export default function Home() {
               <Pad key={i} id={`G2-${i+1}`}
                 label={layer === 1 ? fxNames[i] || `${Math.floor(i / 16) + 1}·${i % 16 + 1}`
                   : String(i + 1)}
+                cue={keyPage ? {
+                  slot: i + 1,
+                  name: keyNames.get(i + 1)?.name ?? "",
+                  src: keyImages.get(i + 1),
+                } : undefined}
+                cuePlaying={layer === 4 && playingCues.some((player) =>
+                  player.page === 1 && player.slot === i + 1)}
                 nativeFxName={layer === 1 ? fxNames[i] ?? null : undefined}
                 nativeFxActive={layer === 1 ? fxSelected[Math.floor(i / 16)] === i % 16 : undefined}
                 onEvent={onEvent}/>
@@ -884,27 +966,21 @@ export default function Home() {
         <div className="grid-block">
           <div className="caption">
             Grid 1: <b style={{ fontSize: "1.12em" }}>{GRID1_LEGEND[layer]}</b>
-            {layer === 1 && <span className="native-cue-page-label">
-              P{cuePage} {nativeCue?.pages[cuePage - 1] ?? ""} · BEYOND
+            {(layer === 1 || layer === 4) && <span className="native-cue-page-label">
+              P{shownPage} {nativeCue?.pages[shownPage - 1] ?? ""} · BEYOND
             </span>}
           </div>
-          {layer === 1 && <button
-            className="cue-inspect-open" type="button"
-            disabled={!nativeCue || previewSlots.length === 0}
-            onClick={openPreview} title="在不播放的情況下放大檢查原廠 Cue 動畫">
-            放大預覽
-          </button>}
           <div className="grid grid1">
             {Array.from({ length: 48 }, (_, i) => (
               <Pad key={i} id={"G1-" + (i+1)} onEvent={onEvent}
-                cue={nativeCue && layer === 1 ? {
+                cue={nativeCue && (layer === 1 || layer === 4) ? {
                   slot: i + 1,
                   name: cueNames.get(i + 1)?.name ?? "",
                   src: playingSlots.has(i + 1)
                     ? animatedFrames[i + 1] ?? cueImages.get(i + 1)
                     : cueImages.get(i + 1),
                 } : undefined}
-                cuePlaying={layer === 1 && playingSlots.has(i + 1)}
+                cuePlaying={(layer === 1 || layer === 4) && playingSlots.has(i + 1)}
               />
             ))}
           </div>
@@ -1016,7 +1092,7 @@ export default function Home() {
         </div>
       </section>
 
-      {previewSlot !== null && layer === 1 && <div
+      {previewSlot !== null && (layer === 1 || layer === 4) && <div
         className="live-preview-backdrop"
         onPointerDown={(event) => { if (event.target === event.currentTarget) setPreviewSlot(null); }}>
         <section className="live-preview-dialog" role="dialog" aria-label="BEYOND Cue 原生預覽">
@@ -1036,7 +1112,7 @@ export default function Home() {
             </div>
             <div className="live-preview-fields">
               <div className="live-preview-status">
-                P{cuePage} · Cue {previewSlot}
+                P{shownPage} · Cue {previewSlot}
                 {playingSlots.has(previewSlot) && <b> 播放中</b>}
               </div>
               <strong>{selectedPreviewCue?.name || "未命名 Cue"}</strong>
