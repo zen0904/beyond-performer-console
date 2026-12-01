@@ -829,6 +829,9 @@ export default function Home() {
   }, [shownPage, layer]);
 
   const onEvent = useCallback<EventSink>((type, id, value, pointerId) => {
+    // One lightweight signal for native animation priority. This does not
+    // re-render any React component or delay the actual control message.
+    window.dispatchEvent(new Event("beyond-live-input"));
     if (type === "controlDown") activePointers.current.set(pointerId, id);
     if (type === "controlUp" || type === "controlCancel") {
       activePointers.current.delete(pointerId);

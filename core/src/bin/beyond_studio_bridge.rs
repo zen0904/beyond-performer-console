@@ -116,6 +116,8 @@ enum ClientPacket {
         preview_slot: Option<u32>,
         #[serde(default)]
         positions: Vec<NativeAnimatedCuePosition>,
+        #[serde(default)]
+        known_hashes: Vec<NativeAnimatedCueHash>,
     },
     QueryNativeCueRawFrames {
         request_id: String,
@@ -432,7 +434,7 @@ enum ServerPacket {
         request_id: String,
         page: u32,
         time_ms: u32,
-        images: Vec<cue_native::NativeCueImage>,
+        images: Vec<cue_mobo::NativeCueAnimatedImage>,
     },
     NativeWorkspaceSaved {
         protocol: &'static str,
@@ -1424,6 +1426,12 @@ struct NativeAnimatedCuePosition {
     slot: u32,
     time_ms: u32,
 }
+#[derive(Debug, Deserialize)]
+struct NativeAnimatedCueHash {
+    slot: u32,
+    hash: String,
+}
+
 
 #[derive(Clone, Copy)]
 struct FrameStats {
@@ -1772,10 +1780,11 @@ fn handle_packet(
             Err(error) => Some(error_packet(Some(request_id), error)),
         },
         ClientPacket::QueryNativeCueAnimatedPage {
-            request_id, page, slots, time_ms, preview_slot, positions,
+            request_id, page, slots, time_ms, preview_slot, positions, known_hashes,
         } => match cue_mobo::read_animated_page(
             page, &slots, time_ms, preview_slot,
             &positions.into_iter().map(|item| (item.slot, item.time_ms)).collect(),
+            &known_hashes.into_iter().map(|item| (item.slot, item.hash)).collect(),
             beyond_host,
         ) {
             Ok(images) => Some(ServerPacket::NativeCueAnimatedPage {

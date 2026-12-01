@@ -510,7 +510,21 @@ export function sendNativeCommand(
 ): boolean {
   if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
   const requestId = "performer-command-" + ++nativeRequestNumber;
-  if (onAck) commandPending.set(requestId, onAck);
+  // The native PangoScript ACK arrives after RestartCue / CueDown was issued.
+  // Use that event to reset the corresponding preview clock, including when
+  // restarting a Cue that was already playing (player list stays unchanged).
+  const cue = op === "playCue" && args && typeof args === "object"
+    ? args as { page?: number; slot?: number; action?: string } : null;
+  if (cue && (cue.action === "restart" || cue.action === "flashOn")) {
+    commandPending.set(requestId, (accepted) => {
+      onAck?.(accepted);
+      if (accepted && Number.isInteger(cue.page) && Number.isInteger(cue.slot)) {
+        window.dispatchEvent(new CustomEvent("beyond-native-cue-trigger", {
+          detail: { page: cue.page, slot: cue.slot },
+        }));
+      }
+    });
+  } else if (onAck) commandPending.set(requestId, onAck);
   socket.send(JSON.stringify({
     protocol: "beyond-studio/v1", type: "command", requestId,
     command: { op, args },
@@ -627,6 +641,11 @@ export function startNativeCueAnimation(
   let inflight = false;
   let lastSentAt = 0;
   let requestNumber = 0;
+  let inputBusyUntil = 0;
+  // Cache belongs to this one animation WebSocket client. No global hashes:
+  // two open iPads must each receive their own first complete page.
+  const frameHashes = new Map<number, string>();
+  let lastPreviewSlot: number | null = null;
   // All previews advance in BEYOND timeline milliseconds. Active Cues
   // restart their timeline from the first native player notification; idle
   // previews advance at native Master CueSpeed, not an arbitrary visual tempo.
@@ -653,6 +672,11 @@ export function startNativeCueAnimation(
       if (!nativePlayerStarts.has(slot)) nativePlayerStarts.set(slot, cursor);
     }
   };
+  const onNativeTrigger = (event: Event) => {
+    const { page: startedPage, slot } =
+      (event as CustomEvent<{ page: number; slot: number }>).detail;
+    if (startedPage === page) nativePlayerStarts.set(slot, nowOnCueClock());
+  };
   const onNativeCueSpeed = (event: Event) => {
     nowOnCueClock();
     const value = (event as CustomEvent<number>).detail;
@@ -662,9 +686,17 @@ export function startNativeCueAnimation(
     nowOnCueClock();
     paused = (event as CustomEvent<boolean>).detail;
   };
+  const onLiveInput = () => {
+    // Reserve BEYOND time for user control writes while a key or fader moves.
+    // All Cue frames continue streaming, at >=4fps during active input rather
+    // than saturating the same BEYOND render worker at ~8fps.
+    inputBusyUntil = performance.now() + 230;
+  };
   window.addEventListener("beyond-native-cue-players", onNativePlayers);
+  window.addEventListener("beyond-native-cue-trigger", onNativeTrigger);
   window.addEventListener("beyond-native-cue-speed", onNativeCueSpeed);
   window.addEventListener("beyond-native-cue-pause", onNativePause);
+  window.addEventListener("beyond-live-input", onLiveInput);
 
   const clearWait = () => {
     if (nextTimer) clearTimeout(nextTimer);
@@ -678,9 +710,23 @@ export function startNativeCueAnimation(
   };
   const send = () => {
     if (stopped || inflight || ws?.readyState !== WebSocket.OPEN) return;
+    const now = performance.now();
+    const interval = now < inputBusyUntil ? 250 : 125;
+    if (lastSentAt && now - lastSentAt < interval) {
+      later(interval - (now - lastSentAt), send);
+      return;
+    }
     inflight = true;
-    lastSentAt = performance.now();
+    lastSentAt = now;
     const cursor = nowOnCueClock();
+    const previewSlot = currentPreviewSlot();
+    if (previewSlot !== lastPreviewSlot) {
+      // The header is rendered at 256px; normal Cue keys at 64px. Force
+      // a fresh frame for both when the inspected Cue changes.
+      if (previewSlot !== null) frameHashes.delete(previewSlot);
+      if (lastPreviewSlot !== null) frameHashes.delete(lastPreviewSlot);
+      lastPreviewSlot = previewSlot;
+    }
     const position = (elapsed: number) => Math.floor(Math.max(0, elapsed)) % 2_147_483_647;
     ws.send(JSON.stringify({
       protocol: "beyond-studio/v1",
@@ -692,7 +738,8 @@ export function startNativeCueAnimation(
       positions: slots.map(slot => ({
         slot, timeMs: position(cursor - (nativePlayerStarts.get(slot) ?? 0)),
       })),
-      previewSlot: currentPreviewSlot() ?? undefined,
+      previewSlot: previewSlot ?? undefined,
+      knownHashes: [...frameHashes].map(([slot, hash]) => ({ slot, hash })),
     }));
     // If BEYOND is temporarily busy, reconnect just this animation channel.
     // The main control channel remains entirely independent.
@@ -708,7 +755,7 @@ export function startNativeCueAnimation(
       ws.onmessage = (event) => {
         let packet: {
           type?: string; requestId?: string; page?: number; timeMs?: number;
-          images?: { slot: number; pngBase64: string }[]; error?: string;
+          images?: { slot: number; pngBase64: string; hash?: string }[]; error?: string;
         };
         try { packet = JSON.parse(String(event.data)); } catch { return; }
         if (!packet.requestId?.startsWith("live-animation-")) return;
@@ -716,12 +763,17 @@ export function startNativeCueAnimation(
         if (watchdog) clearTimeout(watchdog);
         watchdog = null;
         if (packet.type === "nativeCueAnimatedPage" && packet.page === page && packet.images) {
-          const frames = new Map(packet.images.map((item) => [item.slot, item.pngBase64]));
-          window.dispatchEvent(new CustomEvent<NativeCueAnimationBatch>(
-            "beyond-native-cue-animation", {
-              detail: { page, timeMs: packet.timeMs ?? 0, frames },
-            },
-          ));
+          for (const image of packet.images) {
+            if (image.hash) frameHashes.set(image.slot, image.hash);
+          }
+          if (packet.images.length > 0) {
+            const frames = new Map(packet.images.map((item) => [item.slot, item.pngBase64]));
+            window.dispatchEvent(new CustomEvent<NativeCueAnimationBatch>(
+              "beyond-native-cue-animation", {
+                detail: { page, timeMs: packet.timeMs ?? 0, frames },
+              },
+            ));
+          }
           // Full page at roughly 8 fps, BEYOND permitting. A slower response
           // naturally lowers the rate rather than accumulating stale requests.
           later(Math.max(0, 125 - (performance.now() - lastSentAt)), send);
@@ -746,8 +798,10 @@ export function startNativeCueAnimation(
     stopped = true;
     clearWait();
     window.removeEventListener("beyond-native-cue-players", onNativePlayers);
+    window.removeEventListener("beyond-native-cue-trigger", onNativeTrigger);
     window.removeEventListener("beyond-native-cue-speed", onNativeCueSpeed);
     window.removeEventListener("beyond-native-cue-pause", onNativePause);
+    window.removeEventListener("beyond-live-input", onLiveInput);
     ws?.close();
     ws = null;
   };

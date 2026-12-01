@@ -14,6 +14,26 @@ static MOBO_SESSION: OnceLock<Mutex<Option<MoboSocket>>> = OnceLock::new();
 // The full Cue animation uses its own persistent MoboLaser socket, so 48
 // thumbnail requests never stall Studio calibration or the regular Cue preview.
 static MOBO_ANIM_SESSION: OnceLock<Mutex<Option<MoboSocket>>> = OnceLock::new();
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NativeCueAnimatedImage {
+    pub slot: u32,
+    pub png_base64: String,
+    pub hash: String,
+}
+
+// Stable 64-bit FNV-1a. Hashes are advisory client cache keys; BEYOND renders
+// all requested frames, but unchanged images never need to be re-decoded by
+// Safari or sent across the network again.
+fn native_png_hash(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{hash:016x}")
+}
+
 
 
 pub(crate) fn encode_base64(bytes: &[u8]) -> String {
@@ -456,8 +476,9 @@ where
 /// together, preserving responsiveness of the separate control connection.
 pub fn read_animated_page(
     page: u32, slots: &[u32], time_ms: u32, preview_slot: Option<u32>,
-    positions: &std::collections::HashMap<u32, u32>, host: &str,
-) -> Result<Vec<NativeCueImage>, String> {
+    positions: &std::collections::HashMap<u32, u32>,
+    known_hashes: &std::collections::HashMap<u32, String>, host: &str,
+) -> Result<Vec<NativeCueAnimatedImage>, String> {
     if page == 0 || slots.iter().any(|&slot| slot == 0 || slot > 256) {
         return Err("Native animation Cue page/slot is not 1-based".into());
     }
@@ -471,6 +492,7 @@ pub fn read_animated_page(
     }
     let result = fetch_animated_page(
         session.as_mut().unwrap(), page, slots, time_ms, preview_slot, positions,
+        known_hashes,
     );
     if result.is_err() {
         *session = None;
@@ -481,7 +503,8 @@ pub fn read_animated_page(
 fn fetch_animated_page(
     ws: &mut MoboSocket, page: u32, slots: &[u32], time_ms: u32,
     preview_slot: Option<u32>, positions: &std::collections::HashMap<u32, u32>,
-) -> Result<Vec<NativeCueImage>, String> {
+    known_hashes: &std::collections::HashMap<u32, String>,
+) -> Result<Vec<NativeCueAnimatedImage>, String> {
     use std::collections::{BTreeMap, BTreeSet};
     let expected: BTreeSet<u32> = slots.iter().copied().collect();
     let page_index = page - 1;
@@ -495,9 +518,10 @@ fn fetch_animated_page(
             "backcolor":"$000000"
         }))?;
     }
-    let mut images = BTreeMap::<u32, NativeCueImage>::new();
+    let mut images = BTreeMap::<u32, NativeCueAnimatedImage>::new();
+    let mut received = BTreeSet::<u32>::new();
     let started = Instant::now();
-    while started.elapsed() < Duration::from_secs(3) && images.len() < expected.len() {
+    while started.elapsed() < Duration::from_secs(3) && received.len() < expected.len() {
         match ws.read() {
             Ok(Message::Binary(bytes)) => {
                 let bytes = bytes.as_ref();
@@ -513,8 +537,14 @@ fn fetch_animated_page(
                 if id & 0xffff != page_index || !expected.contains(&slot) {
                     continue;
                 }
-                images.insert(slot, NativeCueImage {
-                    slot, png_base64: encode_base64(&bytes[40..]),
+                received.insert(slot);
+                let png = &bytes[40..];
+                let hash = native_png_hash(png);
+                if known_hashes.get(&slot).is_some_and(|prev| prev == &hash) {
+                    continue;
+                }
+                images.insert(slot, NativeCueAnimatedImage {
+                    slot, png_base64: encode_base64(png), hash,
                 });
             }
             Ok(Message::Text(raw)) => {
@@ -536,9 +566,9 @@ fn fetch_animated_page(
             _ => {}
         }
     }
-    if images.len() != expected.len() {
+    if received.len() != expected.len() {
         return Err(format!("BEYOND Cue animation returned {}/{} frames",
-            images.len(), expected.len()));
+            received.len(), expected.len()));
     }
     Ok(images.into_values().collect())
 }
