@@ -149,6 +149,36 @@ enum ClientPacket {
         frame_index: u32,
         points: Vec<cue_memory::NativePoint>,
     },
+    StoreNativeCueIlda {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        name: String,
+        frames: u16,
+        fps: f32,
+        #[serde(default)]
+        start_time_seconds: f32,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
+    EncodeNativeCueIlda {
+        request_id: String,
+        name: String,
+        frames: u16,
+        fps: f32,
+        #[serde(default)]
+        start_time_seconds: f32,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
     UpdateNativeCueAnimation {
         request_id: String,
         page: u32,
@@ -537,6 +567,22 @@ enum ServerPacket {
         page_name: String,
         cue_name: String,
         frames: Vec<cue_memory::NativeRawFrame>,
+    },
+    NativeCueStored {
+        protocol: &'static str,
+        request_id: String,
+        page: u32,
+        slot: u32,
+        frames: usize,
+        points: usize,
+    },
+    NativeCueIldaEncoded {
+        protocol: &'static str,
+        request_id: String,
+        data_base64: String,
+        byte_length: usize,
+        frames: usize,
+        points: usize,
     },
     NativeCueAnimationUpdated {
         protocol: &'static str,
@@ -1667,6 +1713,25 @@ fn serve_client(
     Ok(())
 }
 
+fn build_ilda_bytes(
+    name: &str, frames: u16, fps: f32, start_time_seconds: f32,
+    shapes: &[ShapeObj], fx: &[FxNode], bpm: f32,
+    frame: &FrameSettings,
+) -> Result<(Vec<u8>, usize), String> {
+    if !fps.is_finite() || fps <= 0.0 || !start_time_seconds.is_finite() {
+        return Err("Invalid ILDA animation FPS/time".into());
+    }
+    let built = beyond_studio_core::framegen::build_frame(shapes, frame)
+        .map_err(|e| e.to_string())?;
+    let generated: Vec<Vec<beyond_studio_core::sdk::SdkImagePoint>> =
+        (0..frames).map(|i| beyond_studio_core::fx::apply_fx(
+            &built.points, fx, start_time_seconds + f32::from(i) / fps, bpm,
+        ).map_err(|e| e.to_string())).collect::<Result<_, _>>()?;
+    let total_points = generated.iter().map(Vec::len).sum();
+    let bytes = beyond_studio_core::ilda::encode_truecolor_2d(&generated, name)?;
+    Ok((bytes, total_points))
+}
+
 fn native_points_from_base(
     base: &[beyond_studio_core::sdk::SdkImagePoint],
     fx: &[FxNode],
@@ -2056,6 +2121,81 @@ fn handle_packet(
             match result {
                 Ok(_) => Some(ServerPacket::Ack {
                     protocol: PROTOCOL, request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
+        ClientPacket::StoreNativeCueIlda {
+            request_id, page, slot, name, frames, fps, start_time_seconds,
+            shapes, fx, bpm, frame,
+        } => {
+            #[cfg(windows)]
+            let result = (|| -> Result<(usize, usize), String> {
+                // This only creates an empty native Cue. Existing Cue Frame
+                // edits use the separate, already proven memory writer.
+                let native_page = cue_mobo::read_page(page, beyond_host)?;
+                if !native_page.cues.iter().any(|cue| cue.slot == slot && cue.empty) {
+                    return Err("Native Store needs a confirmed empty BEYOND Cue slot".into());
+                }
+                let (bytes, expected_points) = build_ilda_bytes(
+                    &name, frames, fps, start_time_seconds, &shapes, &fx, bpm, &frame,
+                )?;
+                let nonce = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|e| e.to_string())?.as_nanos();
+                let path = std::env::temp_dir()
+                    .join(format!("ZENStudioCue-{}-{nonce}.ild", std::process::id()));
+                std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+                let operation = (|| -> Result<(usize, usize), String> {
+                    backend.lock().map_err(|e| e.to_string())?
+                        .import_cue_file(page, slot, &path)
+                        .map_err(|e| format!("{e:?}"))?;
+                    // Pangolin labels LoadCue experimental; require native
+                    // TlxCue/TBoxList 0x65 Frame memory, not a Talk ACK.
+                    for _ in 0..40 {
+                        if let Ok(cue) = cue_memory::read_native_raw_cue(page, slot) {
+                            if cue.frames.len() == usize::from(frames)
+                                && cue.frames.iter().all(|f|
+                                    f.format == 0x65 && f.point_count > 0)
+                            {
+                                backend.lock().map_err(|e| e.to_string())?
+                                    .set_cue_caption(page, slot, &name)
+                                    .map_err(|e| format!("{e:?}"))?;
+                                return Ok((cue.frames.len(), expected_points));
+                            }
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    Err("BEYOND did not produce the requested native Cue Frames; import unconfirmed".into())
+                })();
+                let _ = std::fs::remove_file(&path);
+                operation
+            })();
+            #[cfg(not(windows))]
+            let result: Result<(usize, usize), String> =
+                Err("Native BEYOND Cue Store requires the Windows engine".into());
+            match result {
+                Ok((frames, points)) => Some(ServerPacket::NativeCueStored {
+                    protocol: PROTOCOL, request_id, page, slot, frames, points,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
+        ClientPacket::EncodeNativeCueIlda {
+            request_id, name, frames, fps, start_time_seconds,
+            shapes, fx, bpm, frame,
+        } => {
+            let result = (|| -> Result<(Vec<u8>, usize), String> {
+                let (bytes, total_points) = build_ilda_bytes(
+                    &name, frames, fps, start_time_seconds, &shapes, &fx, bpm, &frame,
+                )?;
+                Ok((bytes, total_points))
+            })();
+            match result {
+                Ok((bytes, points)) => Some(ServerPacket::NativeCueIldaEncoded {
+                    protocol: PROTOCOL, request_id,
+                    data_base64: cue_mobo::encode_base64(&bytes),
+                    byte_length: bytes.len(), frames: usize::from(frames), points,
                 }),
                 Err(e) => Some(error_packet(Some(request_id), e)),
             }

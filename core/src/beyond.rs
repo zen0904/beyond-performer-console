@@ -173,6 +173,27 @@ impl BeyondBackend {
         )
     }
 
+    /// BEYOND's built-in file importer, using PangoScript rather than
+    /// allocating undocumented Delphi Cue objects ourselves.
+    /// LoadCue is marked experimental by Pangolin; callers must confirm the
+    /// original Cue with read_native_raw_cue before treating it as stored.
+    pub fn import_cue_file(
+        &mut self, page: u32, slot: u32, file: &std::path::Path,
+    ) -> Result<(), SendError> {
+        if page == 0 || slot == 0 || slot > 256 {
+            return Err(SendError::Transport("Invalid native Cue destination".into()));
+        }
+        let name = file.to_str().ok_or_else(|| {
+            SendError::Transport("Native Cue import path is not UTF-8".into())
+        })?;
+        if name.contains('"') || name.contains('\n') || name.contains('\n') {
+            return Err(SendError::Transport("Invalid native Cue import path".into()));
+        }
+        self.talk_command(&format!("SetPage {page}"))?;
+        self.talk_command(&format!("SelectCue {page},{slot},1"))?;
+        self.talk_command(&format!("LoadCue \"{name}\""))
+    }
+
     /// Native Cue Brightness belongs to the selected BEYOND grid Cue, not
     /// Studio's global Master Brightness.
     pub fn set_cue_brightness(
