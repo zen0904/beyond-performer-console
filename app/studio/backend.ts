@@ -24,6 +24,7 @@ export type Command =
   | { t: "previewFxFrame"; timeMs: number }
   | { t: "saveNativeWorkspace" }
   | { t: "loadNativeCuePoints"; page: number; slot: number }
+  | { t: "updateNativeCueFrame"; page: number; slot: number; frame: number; timeMs: number }
   | { t: "setNativeCuePoint"; page: number; slot: number; frame: number; point: number;
       x?: number; y?: number; z?: number;
       r?: number; g?: number; b?: number; blanked?: boolean }
@@ -187,6 +188,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "setZoneMeshCorner":
     case "setZoneMeshNode":
     case "setZoneMeshGridSize":
+    case "updateNativeCueFrame":
     case "setNativeCuePoint":
     case "insertNativeCuePoint":
     case "deleteNativeCuePoint": return s;

@@ -19,7 +19,7 @@ pub struct NativePointXY {
     pub y: f64,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativePoint {
     pub x: f64,
@@ -244,6 +244,13 @@ pub fn set_native_cue_point(
 }
 
 #[cfg(not(windows))]
+pub fn replace_native_cue_frame(
+    _page: u32, _slot: u32, _frame: u32, _points: Vec<NativePoint>,
+) -> Result<(), String> {
+    Err("Native Cue Frame replacement requires Windows BEYOND".into())
+}
+
+#[cfg(not(windows))]
 pub fn insert_native_cue_point(_page: u32, _slot: u32, _frame: u32, _point: u32) -> Result<(), String> {
     Err("Native Cue point editing requires Windows BEYOND".into())
 }
@@ -261,7 +268,7 @@ pub fn save_native_workspace() -> Result<(String, u64), String> {
 #[cfg(windows)]
 mod windows {
     use super::{
-        decode_pangolin_0x65, encode_pangolin_0x65, NativePointEdit, NativePointXY,
+        decode_pangolin_0x65, encode_pangolin_0x65, NativePoint, NativePointEdit, NativePointXY,
         NativeRawCue, NativeRawFrame, NativeZoneMeshGrid, NativeMeshPoint,
         NativeMeshEdit, NativeCuePlayhead,
     };
@@ -1054,12 +1061,23 @@ mod windows {
         Err("BEYOND did not complete a Workspace file save on disk".into())
     }
 
-    enum PointChange { Update(NativePointEdit), InsertAfter, Delete }
+    enum PointChange {
+        Update(NativePointEdit), InsertAfter, Delete, Replace(Vec<NativePoint>),
+    }
 
     pub fn set_native_cue_point(
         page: u32, slot: u32, frame_index: u32, point_index: u32, edit: NativePointEdit
     ) -> Result<(), String> {
         mutate_native_cue_point(page, slot, frame_index, point_index, PointChange::Update(edit))
+    }
+
+    pub fn replace_native_cue_frame(
+        page: u32, slot: u32, frame_index: u32, points: Vec<NativePoint>,
+    ) -> Result<(), String> {
+        if points.is_empty() || points.len() > 8192 {
+            return Err("Native Cue Frame must contain 1..8192 scan points".into());
+        }
+        mutate_native_cue_point(page, slot, frame_index, 1, PointChange::Replace(points))
     }
 
     pub fn insert_native_cue_point(
@@ -1146,6 +1164,12 @@ mod windows {
             PointChange::Delete => {
                 if count <= 1 { return Err("Cannot remove the only Frame point".into()); }
                 points.remove(index);
+            }
+            PointChange::Replace(replacement) => {
+                // BEYOND's original TBoxEx / FData is retained. Replace its
+                // point stream and update FCount/FSize through the same native
+                // memory path already used by Insert/Delete/Point editing.
+                points = replacement;
             }
         }
         let next_count: u32 = points.len().try_into()
@@ -1271,7 +1295,8 @@ mod windows {
 
 #[cfg(windows)]
 pub use windows::{
-    delete_native_cue_point, insert_native_cue_point, read_native_raw_cue,
+    delete_native_cue_point, insert_native_cue_point, replace_native_cue_frame,
+    read_native_raw_cue,
     read_native_zone_mesh, set_native_zone_mesh_node, set_native_zone_mesh_nodes,
     save_native_workspace, native_zones_file_path, set_native_cue_point, read_native_cue_playheads,
 };

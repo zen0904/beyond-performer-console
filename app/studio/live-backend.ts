@@ -1015,6 +1015,56 @@ export class LiveBackend implements Backend {
         }
         return;
       }
+      case "updateNativeCueFrame": {
+        if (!this.state.shapes.length) throw new Error("Studio has no shapes to write into native Cue");
+        try {
+          const selected = this.state.lasers.filter(l => this.state.selection.includes(l.id));
+          const zoneId = selected[0]?.zoneIds[0] ?? this.state.zones[0]?.id;
+          const zone = this.state.zones.find(z => z.id === zoneId);
+          await this.request("updateNativeCueFrame", {
+            page: cmd.page, slot: cmd.slot, frameIndex: cmd.frame,
+            shapes: this.state.shapes, fx: this.state.fx,
+            frame: this.state.frame, timeSeconds: cmd.timeMs / 1000,
+            bpm: 120,
+            bam: this.state.safety.bam ? zone?.bam ?? null : null,
+            safety: { safeArea: this.state.safety.safeArea,
+              masks: this.state.safety.masks },
+          });
+          const packet = await this.request("queryNativeCueRawFrames", {
+            page: cmd.page, slot: cmd.slot,
+          }, "nativeCueRawFrames");
+          if (!Array.isArray(packet.frames)) throw new Error("Native Frame readback unavailable");
+          const updated = (packet.frames as NativeCueVectorFrame[])
+            .find(frame => frame.index === cmd.frame);
+          if (!updated?.pointCount || !updated.points?.length) {
+            throw new Error("BEYOND native Frame write did not return valid scan points");
+          }
+          this.emit({ ...this.state, nativeCueVectors: {
+            page: cmd.page, slot: cmd.slot,
+            frames: packet.frames as NativeCueVectorFrame[],
+          }, nativeCuePointError: undefined });
+          this.log("BEYOND Cue " + cmd.page + "." + cmd.slot +
+            " Frame " + cmd.frame + " 原生讀回 " + updated.pointCount + " 點");
+          try {
+            const image = await this.request("queryNativeCueFrame", {
+              page: cmd.page, slot: cmd.slot, timeMs: 0,
+            }, "nativeCueFrame");
+            if (typeof image.pngBase64 === "string") {
+              const dataUrl = "data:image/png;base64," + image.pngBase64;
+              this.emit({ ...this.state,
+                cues: this.state.cues.map(cue =>
+                  cue.page === cmd.page && cue.slot === cmd.slot
+                    ? { ...cue, nativeThumbnail: dataUrl } : cue),
+              });
+            }
+          } catch (error) {
+            this.log("Native Frame updated; thumbnail refresh: " + (error as Error).message);
+          }
+        } catch (error) {
+          this.emit({ ...this.state, nativeCuePointError: (error as Error).message });
+        }
+        return;
+      }
       case "insertNativeCuePoint":
       case "deleteNativeCuePoint":
       case "setNativeCuePoint": {

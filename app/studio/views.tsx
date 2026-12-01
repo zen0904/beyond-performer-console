@@ -180,7 +180,7 @@ function Thumb({ kind, color }: { kind: ShapeKind; color: string }) {
   return <svg viewBox="-1.2 -1.2 2.4 2.4" className="thumb"><ShapePath o={{ id: 0, kind, x: 0, y: 0, sx: 0.8, sy: 0.8, rot: 0, color }} /></svg>;
 }
 
-type CueMode = "go" | "store" | "update" | "rename" | "delete" | "move" | "copy" | "edit";
+type CueMode = "go" | "store" | "update" | "nativeFrame" | "rename" | "delete" | "move" | "copy" | "edit";
 export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: number; rows?: number }) {
   const [mode, setMode] = useState<CueMode>("go");
   const [pick, setPick] = useState<number | null>(null);
@@ -195,6 +195,10 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
       if (trig === "flash") send({ t: "playCue", page, slot: c.slot, how: "flashOn" });
       else send({ t: "playCue", page, slot: c.slot, how: trig === "restart" ? "restart" : "toggle" });
       return;
+    }
+    if (mode === "nativeFrame" && c.nativeThumbnail && s.shapes.length) {
+      send({ t: "updateNativeCueFrame", page, slot: c.slot,
+        frame: 1, timeMs: s.fxFramePreview?.timeMs ?? 0 });
     }
     if (mode === "store") send({ t: "cueOp", op: "store", page, slot: c.slot });
     if (mode === "update" && c.name) send({ t: "cueOp", op: "update", page, slot: c.slot });
@@ -225,10 +229,15 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
           <Btn on={s.cueMode === "multi"} onClick={() => send({ t: "setCueMode", mode: "multi" })}>Multi Cue</Btn>
         </div>
         <div className="seg">
-          {(["store", "update", "edit", "rename", "move", "copy", "delete"] as CueMode[]).map((m) => (
-            <Btn key={m} on={mode === m} kind={m === "store" ? "store" : m === "delete" ? "danger" : undefined} onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>
+          {(["store", "update", "edit", "rename", "move", "copy", "delete",
+            ...(be.name === "Windows / BEYOND native" ? ["nativeFrame"] : [])] as CueMode[]).map((m) => (
+            <Btn key={m} on={mode === m}
+              disabled={m === "nativeFrame" && !s.shapes.length}
+              kind={m === "store" || m === "nativeFrame" ? "store" : m === "delete" ? "danger" : undefined}
+              onClick={() => { setMode(mode === m ? "go" : m); setPick(null); }}>
               {be.name === "Windows / BEYOND native"
-                ? m === "rename" ? "Native Rename"
+                ? m === "nativeFrame" ? "原生 Frame Update"
+                  : m === "rename" ? "Native Rename"
                   : ["store", "update", "delete", "move", "copy"].includes(m) ? "Studio " + cap1(m)
                   : cap1(m)
                 : cap1(m)}
@@ -240,7 +249,10 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
       {be.name === "Windows / BEYOND native" &&
         ["store", "update", "delete", "move", "copy"].includes(mode) &&
         <div className="mode-banner">Studio Programmer only — this action does not modify the native BEYOND Cue. Native Rename writes the real Cue caption.</div>}
-      {mode !== "go" && <div className="mode-banner">{cap1(mode)} — {pick !== null ? "tap destination" : "tap a cue"}</div>}
+      {mode !== "go" && <div className="mode-banner">{mode === "nativeFrame"
+        ? "請點選已存在的原生 Frame Cue，將 Studio 畫面寫入 Frame 1（動態效果為當下時間快照）。"
+        : cap1(mode) + " — " + (pick !== null ? "tap destination" : "tap a cue")}</div>}
+      {s.nativeCuePointError && <div className="mode-banner">{s.nativeCuePointError}</div>}
       <div className="cuegrid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
         {cues.map((c) => {
           const focused = s.focusedCue === cueKey(c);
@@ -405,6 +417,15 @@ function NativeCuePointEditor({ s, send, cue }: {
             onChange={(e) => setPointIndex(Math.max(1, Math.min(frame?.pointCount ?? 1, Number(e.target.value) || 1)))} />
         </label>
       </div>
+      {frame && <div className="row">
+        <Btn kind="store" disabled={!s.shapes.length}
+          onClick={() => send({ t: "updateNativeCueFrame", page: cue.page,
+            slot: cue.slot, frame: frameIndex,
+            timeMs: s.fxFramePreview?.timeMs ?? 0 })}>
+          將 Studio Point／Line／FX 寫入原生 Frame {frameIndex}
+        </Btn>
+        <span className="muted">覆寫此 Frame 的掃描點；動態 FX 為目前時間快照，原 Cue 其他 Frame 不變。Workspace 存檔請用 Save BEYOND Workspace。</span>
+      </div>}
       {frame && <NativeFrameVectors frame={frame} selected={pointIndex} onSelect={setPointIndex}
         preview={draggingPoint === pointIndex ? { x: Number(draft.x), y: Number(draft.y) } : undefined}
         onDrag={(index, x, y) => {

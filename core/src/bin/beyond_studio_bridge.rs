@@ -124,6 +124,31 @@ enum ClientPacket {
         page: u32,
         slot: u32,
     },
+    UpdateNativeCueFrame {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        frame_index: u32,
+        shapes: Vec<ShapeObj>,
+        #[serde(default)]
+        fx: Vec<FxNode>,
+        #[serde(default)]
+        bam: Option<BamMap>,
+        #[serde(default)]
+        safety: Option<SafetyGeometry>,
+        #[serde(default)]
+        time_seconds: f32,
+        #[serde(default = "default_bpm")]
+        bpm: f32,
+        frame: FrameSettings,
+    },
+    ReplaceNativeCueFramePoints {
+        request_id: String,
+        page: u32,
+        slot: u32,
+        frame_index: u32,
+        points: Vec<cue_memory::NativePoint>,
+    },
     SaveNativeWorkspace {
         request_id: String,
     },
@@ -1868,6 +1893,61 @@ fn handle_packet(
                 Err(error) => Some(error_packet(Some(request_id), error)),
             }
         }
+        ClientPacket::UpdateNativeCueFrame {
+            request_id, page, slot, frame_index, shapes, fx, bam, safety,
+            time_seconds, bpm, frame,
+        } => {
+            // Generate the identical Rust scanning vector stream used by the
+            // BEYOND SDK image, then persist one selected native TBoxEx Frame.
+            // Dynamic FX are sampled at time_seconds; a single Frame cannot
+            // represent a complete native animated Cue.
+            let result = (|| -> Result<usize, String> {
+                let built = beyond_studio_core::framegen::build_frame(&shapes, &frame)
+                    .map_err(|e| e.to_string())?;
+                let mut scan = beyond_studio_core::fx::apply_fx(
+                    &built.points, &fx, time_seconds, bpm,
+                ).map_err(|e| e.to_string())?;
+                if let Some(bam) = bam.as_ref() {
+                    beyond_studio_core::bam::apply_bam(&mut scan, bam)
+                        .map_err(|e| e.to_string())?;
+                }
+                if let Some(safety) = safety.as_ref() {
+                    beyond_studio_core::safety::apply_safety_geometry(&mut scan, safety)
+                        .map_err(|e| e.to_string())?;
+                }
+                let points: Vec<cue_memory::NativePoint> = scan.into_iter().map(|p| {
+                    let rgb = p.color & 0x00ff_ffff;
+                    cue_memory::NativePoint {
+                        // SDK normalized coords use ±32767 while native
+                        // Pangolin 0x65 Frame coords use ±8000 (×4.096).
+                        x: f64::from(p.x) / 4.096,
+                        y: f64::from(p.y) / 4.096,
+                        z: f64::from(p.z) / 4.096,
+                        r: rgb as u8,
+                        g: (rgb >> 8) as u8,
+                        b: (rgb >> 16) as u8,
+                        blanked: rgb == 0,
+                    }
+                }).collect();
+                let size = points.len();
+                cue_memory::replace_native_cue_frame(page, slot, frame_index, points)?;
+                Ok(size)
+            })();
+            match result {
+                Ok(_) => Some(ServerPacket::Ack {
+                    protocol: PROTOCOL, request_id: Some(request_id),
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
+        ClientPacket::ReplaceNativeCueFramePoints {
+            request_id, page, slot, frame_index, points,
+        } => match cue_memory::replace_native_cue_frame(page, slot, frame_index, points) {
+            Ok(()) => Some(ServerPacket::Ack {
+                protocol: PROTOCOL, request_id: Some(request_id),
+            }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
         ClientPacket::SaveNativeWorkspace { request_id } => {
             #[cfg(windows)]
             let result = cue_memory::native_zones_file_path()
