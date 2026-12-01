@@ -896,5 +896,37 @@ body {
 
 /* ===== END v466d.css ===== */
 
-/* Keep the existing performance surface intact while exposing Studio mode. */
-.status .mode-switch-live{pointer-events:auto;display:inline-block;margin-right:12px;padding:5px 12px;border:1px solid #5b7e91;border-radius:4px;background:#142631;color:#b3e6ff;font:700 12px Arial,sans-serif;text-decoration:none;touch-action:manipulation}
+/* Native BEYOND Cue previews — same Rust MoboLaser reader as Studio. */
+.mode-switch-top{
+  position:fixed;z-index:100;top:max(31px, calc(env(safe-area-inset-top) + 7px));
+  right:max(12px, env(safe-area-inset-right));min-height:33px;
+  display:inline-flex;align-items:center;justify-content:center;padding:6px 14px;
+  background:#1b4562;border:1px solid #76c9f3;border-radius:7px;
+  box-shadow:0 2px 10px #000a;color:#fff;text-decoration:none;
+  font:700 13px Arial,Helvetica,sans-serif;touch-action:manipulation !important;
+}
+.grid1 .pad.native-cue{
+  background:#080b10 !important;box-shadow:inset 0 0 0 1px #333 !important;
+  border:1px solid #404751 !important;overflow:hidden;
+}
+.grid1 .pad.native-cue::after{display:none !important}
+.grid1 .pad.native-cue::before{pointer-events:none}
+.grid1 .pad.native-cue .native-cue-image{
+  position:absolute;z-index:2;top:0;left:0;width:100%;height:calc(100% - 15px);
+  object-fit:contain;pointer-events:none;
+}
+.grid1 .pad.native-cue > .native-cue-name{
+  position:absolute;z-index:4;top:auto !important;bottom:0;left:0;
+  width:100%;height:15px;transform:none !important;
+  display:block;overflow:hidden;text-overflow:ellipsis;
+  padding:2px 3px;background:#264b7a;color:#f4f7ff !important;
+  font:600 clamp(7px,.7vw,11px)/11px Arial,Helvetica,sans-serif !important;
+  white-space:nowrap;text-align:center;pointer-events:none;
+}
+.grid1 .pad.native-cue:not(:has(.native-cue-image)) > .native-cue-name:empty{display:none}
+.grid1 .pad.native-cue-playing{
+  border:2px solid #3eff87 !important;box-shadow:0 0 10px #3eff8788 !important;
+}
+.grid1 .pad.native-cue-playing > .native-cue-name{background:#116334 !important}
+.grid1 .pad.native-cue.is-active{filter:none}
+.native-cue-page-label{margin-left:10px;font-weight:700;color:#a3d8ff}

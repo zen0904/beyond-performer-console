@@ -965,6 +965,7 @@ export class LiveBackend implements Backend {
       case "setCueMode": await c("setCueMode", cmd.mode === "single" ? "one" : "multi"); break;
       case "setPage":
         await c("setPage", cmd.page);
+        window.localStorage.setItem("beyondActivePage", String(cmd.page));
         this.ensureCuePage(cmd.page);
         this.loadCuePage(cmd.page);
         void this.pollLiveCue();

@@ -4,9 +4,12 @@ import React, { PointerEvent, useCallback, useEffect, useRef, useState } from "r
 import {
   ensureBridgeTransport,
   getControlFeedback,
+  queryNativeCuePage,
+  queryNativeCueFrame,
   replayFeedback,
   sendControlEvent,
   type FeedbackItem,
+  type NativeCuePage,
 } from "./bridge-transport";
 
 type EventSink = (type: string, id: string, value: number, pointerId: number) => void;
@@ -35,6 +38,8 @@ function Pad({
   active = false,
   onPress,
   onEvent,
+  cue,
+  cuePlaying = false,
 }: {
   id: string;
   label?: string;
@@ -42,6 +47,8 @@ function Pad({
   active?: boolean;
   onPress?: () => void;
   onEvent: EventSink;
+  cue?: { slot: number; name: string; src?: string };
+  cuePlaying?: boolean;
 }) {
   const [held, setHeld] = useState<Set<number>>(new Set());
   const [latched, setLatched] = useState(false);
@@ -89,6 +96,8 @@ function Pad({
     feedbackVisible ? "has-beyond-feedback" : "",
     feedbackActive ? "beyond-active" : "",
     feedbackState ? `feedback-${feedbackState}` : "",
+    cue ? "native-cue" : "",
+    cuePlaying ? "native-cue-playing" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -144,7 +153,10 @@ function Pad({
       onPointerCancel={(e) => up(e, true)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {shownLabel ? <span>{shownLabel}</span> : null}
+      {cue ? <>
+        {cue.src ? <img className="native-cue-image" src={cue.src} alt={cue.name || ("Cue " + cue.slot)} draggable={false} /> : null}
+        <span className="native-cue-name">{cue.name || (cue.src ? "Cue " + cue.slot : "")}</span>
+      </> : shownLabel ? <span>{shownLabel}</span> : null}
     </button>
   );
 }
@@ -517,6 +529,12 @@ const AUX_BUTTON_LEGEND: Record<Layer, string> = {
 
 export default function Home() {
   const [layer, setLayer] = useState<Layer>(1);
+  const [cuePage, setCuePage] = useState(1);
+  const [nativeCue, setNativeCue] = useState<NativeCuePage | null>(null);
+  const [playingCues, setPlayingCues] = useState<{ page: number; slot: number }[]>([]);
+  const [animatedFrames, setAnimatedFrames] = useState<Record<number, string>>({});
+  const playbackStarted = useRef<Map<string, number>>(new Map());
+  const activePlayers = useRef<{ page: number; slot: number }[]>([]);
   const activePointers = useRef<Map<number, string>>(new Map());
   const [activeCount, setActiveCount] = useState(0);
   const [transport, setTransport] = useState<{
@@ -545,15 +563,99 @@ export default function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    const saved = Number(window.localStorage.getItem("beyondActivePage") || "1");
+    if (Number.isInteger(saved) && saved >= 1) setCuePage(saved);
+  }, []);
+
+  useEffect(() => {
+    setNativeCue(null);
+    setAnimatedFrames({});
+    const onNativePage = (event: Event) => {
+      const result = (event as CustomEvent<NativeCuePage>).detail;
+      if (result.page !== cuePage) return;
+      setNativeCue(result);
+      activePlayers.current = result.activePlayers;
+      setPlayingCues(result.activePlayers);
+    };
+    const onPlayers = (event: Event) => {
+      const next = (event as CustomEvent<{ page: number; slot: number }[]>).detail;
+      activePlayers.current = next;
+      setPlayingCues(next);
+    };
+    const onFrame = (event: Event) => {
+      const { page, slot, pngBase64 } = (event as CustomEvent<{
+        page: number; slot: number; pngBase64: string
+      }>).detail;
+      if (page === cuePage) {
+        setAnimatedFrames((prev) => ({ ...prev, [slot]: "data:image/png;base64," + pngBase64 }));
+      }
+    };
+    const tick = () => { queryNativeCuePage(cuePage); };
+    window.addEventListener("beyond-native-cue-page", onNativePage);
+    window.addEventListener("beyond-native-cue-players", onPlayers);
+    window.addEventListener("beyond-native-cue-frame", onFrame);
+    window.addEventListener("beyond-transport-state", tick);
+    tick();
+    const timer = window.setInterval(tick, 1800);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("beyond-native-cue-page", onNativePage);
+      window.removeEventListener("beyond-native-cue-players", onPlayers);
+      window.removeEventListener("beyond-native-cue-frame", onFrame);
+      window.removeEventListener("beyond-transport-state", tick);
+    };
+  }, [cuePage]);
+
+  useEffect(() => {
+    // A playing Cue's images are rendered by BEYOND at requested times.
+    // There is no native player playhead timestamp, so animation phase is approximate.
+    let roundRobin = 0;
+    const timer = window.setInterval(() => {
+      const running = activePlayers.current.filter((item) => item.page === cuePage);
+      const keys = new Set(running.map((item) => item.page + ":" + item.slot));
+      for (const key of playbackStarted.current.keys()) {
+        if (!keys.has(key)) playbackStarted.current.delete(key);
+      }
+      for (const item of running) {
+        const key = item.page + ":" + item.slot;
+        if (!playbackStarted.current.has(key)) playbackStarted.current.set(key, Date.now());
+      }
+      if (!running.length) {
+        setAnimatedFrames((prev) => Object.keys(prev).length ? {} : prev);
+        return;
+      }
+      const item = running[roundRobin++ % running.length];
+      const started = playbackStarted.current.get(item.page + ":" + item.slot) ?? Date.now();
+      queryNativeCueFrame(item.page, item.slot, (Date.now() - started) % 60000);
+    }, 900);
+    return () => window.clearInterval(timer);
+  }, [cuePage]);
+
   const onEvent = useCallback<EventSink>((type, id, value, pointerId) => {
     if (type === "controlDown") activePointers.current.set(pointerId, id);
     if (type === "controlUp" || type === "controlCancel") activePointers.current.delete(pointerId);
     setActiveCount(activePointers.current.size);
-    sendControlEvent(type, id, value, layer);
-  }, [layer]);
+    const sent = sendControlEvent(type, id, value, layer);
+    if (sent && type === "controlDown" && (id === "TOOL-4" || id === "TOOL-8")) {
+      setCuePage((previous) => {
+        const maximum = nativeCue?.pageCount || 999;
+        const next = Math.max(1, Math.min(maximum, previous + (id === "TOOL-8" ? 1 : -1)));
+        window.localStorage.setItem("beyondActivePage", String(next));
+        return next;
+      });
+    }
+  }, [layer, nativeCue?.pageCount]);
+
+  const cueImages = new Map((nativeCue?.thumbnails ?? []).map(
+    (item) => [item.slot, "data:image/png;base64," + item.pngBase64],
+  ));
+  const cueNames = new Map((nativeCue?.cues ?? []).map((item) => [item.slot, item]));
+  const playingSlots = new Set(playingCues.filter((item) => item.page === cuePage).map((item) => item.slot));
 
   return (
     <main className="surface">
+      <a className="mode-switch-top" href="./studio.html?layout=touch">Studio 模式 ⇄</a>
 
       <section className="top-row">
         <div className="aux-encoders">
@@ -588,10 +690,22 @@ export default function Home() {
         <div className="grid-block">
           <div className="caption">
             Grid 1: <b style={{ fontSize: "1.12em" }}>{GRID1_LEGEND[layer]}</b>
+            {layer === 1 && <span className="native-cue-page-label">
+              P{cuePage} {nativeCue?.pages[cuePage - 1] ?? ""} · BEYOND
+            </span>}
           </div>
           <div className="grid grid1">
             {Array.from({ length: 48 }, (_, i) => (
-              <Pad key={i} id={`G1-${i+1}`} onEvent={onEvent}/>
+              <Pad key={i} id={"G1-" + (i+1)} onEvent={onEvent}
+                cue={nativeCue && layer === 1 ? {
+                  slot: i + 1,
+                  name: cueNames.get(i + 1)?.name ?? "",
+                  src: playingSlots.has(i + 1)
+                    ? animatedFrames[i + 1] ?? cueImages.get(i + 1)
+                    : cueImages.get(i + 1),
+                } : undefined}
+                cuePlaying={layer === 1 && playingSlots.has(i + 1)}
+              />
             ))}
           </div>
         </div>
@@ -697,7 +811,6 @@ export default function Home() {
       </section>
 
       <div className="status">
-        <a className="mode-switch-live" href="./studio.html?layout=touch">Studio 模式</a>
         LAYER {layer} · {LAYER_NAMES[layer]} · {activeCount} TOUCH ·
         TRANSPORT {transport.active ? transport.active.toUpperCase() : "OFF"} ·
         USB {transport.usb.toUpperCase()} · WIFI {transport.wifi.toUpperCase()}

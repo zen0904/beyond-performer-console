@@ -33,6 +33,14 @@ export type FeedbackItem = {
 
 const FEEDBACK_CACHE_KEY = "beyondWingFeedbackCacheV4";
 const MAIN_GRID_RELEASE_GUARD_MS = 450;
+export type NativeCuePage = {
+  page: number; pageCount: number; pages: string[];
+  cues: { slot: number; name: string; empty: boolean }[];
+  thumbnails: { slot: number; pngBase64: string }[];
+  activePlayers: { page: number; slot: number }[];
+};
+let cueRequest: { page: number; sentAt: number } | null = null;
+let frameRequest: { page: number; slot: number; sentAt: number } | null = null;
 
 let socket: WebSocket | null = null;
 let state: TransportState = "disconnected";
@@ -390,6 +398,27 @@ function queryNativeLiveState() {
   }
 }
 
+export function queryNativeCuePage(page: number): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN || page < 1) return false;
+  if (cueRequest?.page === page && Date.now() - cueRequest.sentAt < 8000) return false;
+  cueRequest = { page, sentAt: Date.now() };
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "queryNativeCueThumbnails",
+    requestId: "performer-cues-" + ++nativeRequestNumber, page,
+  }));
+  return true;
+}
+export function queryNativeCueFrame(page: number, slot: number, timeMs: number): boolean {
+  if (!isNativeBridge() || socket?.readyState !== WebSocket.OPEN) return false;
+  if (frameRequest && Date.now() - frameRequest.sentAt < 4000) return false;
+  frameRequest = { page, slot, sentAt: Date.now() };
+  socket.send(JSON.stringify({
+    protocol: "beyond-studio/v1", type: "queryNativeCueFrame",
+    requestId: "performer-frame-" + ++nativeRequestNumber,
+    page, slot, timeMs: Math.max(0, Math.floor(timeMs)),
+  }));
+  return true;
+}
 function handleBridgeMessage(raw: string) {
   try {
     const message = JSON.parse(raw) as {
@@ -398,8 +427,48 @@ function handleBridgeMessage(raw: string) {
       requestId?: string;
       error?: string;
       items?: { key: string; value: number }[];
+      page?: number; pageCount?: number; pages?: string[];
+      cues?: NativeCuePage["cues"];
+      thumbnails?: NativeCuePage["thumbnails"];
+      activePlayers?: NativeCuePage["activePlayers"];
+      slot?: number; pngBase64?: string;
     };
-
+    if (message.type === "nativeCueThumbnails" && message.requestId?.startsWith("performer-cues-")) {
+      cueRequest = null;
+      if (typeof message.page === "number") {
+        window.dispatchEvent(new CustomEvent<NativeCuePage>("beyond-native-cue-page", {
+          detail: {
+            page: message.page, pageCount: message.pageCount ?? 0,
+            pages: message.pages ?? [], cues: message.cues ?? [],
+            thumbnails: message.thumbnails ?? [], activePlayers: message.activePlayers ?? [],
+          },
+        }));
+      }
+      return;
+    }
+    if (message.type === "nativeCuePlayers" && Array.isArray(message.activePlayers)) {
+      window.dispatchEvent(new CustomEvent("beyond-native-cue-players", {
+        detail: message.activePlayers,
+      }));
+      return;
+    }
+    if (message.type === "nativeCueFrame" && message.requestId?.startsWith("performer-frame-")) {
+      frameRequest = null;
+      if (message.pngBase64 && message.page && message.slot) {
+        window.dispatchEvent(new CustomEvent("beyond-native-cue-frame", {
+          detail: { page: message.page, slot: message.slot, pngBase64: message.pngBase64 },
+        }));
+      }
+      return;
+    }
+    if (message.type === "error" && message.requestId?.startsWith("performer-cues-")) {
+      cueRequest = null;
+      return;
+    }
+    if (message.type === "error" && message.requestId?.startsWith("performer-frame-")) {
+      frameRequest = null;
+      return;
+    }
     if (message.type === "midi" && Array.isArray(message.midi)) {
       applyMidiFeedback(message.midi);
     } else if (message.type === "feedback" && Array.isArray(message.items)) {
@@ -503,6 +572,8 @@ function connectDirect() {
     };
 
     socket.onclose = () => {
+      cueRequest = null;
+      frameRequest = null;
       if (laserEnabledTimer) clearInterval(laserEnabledTimer);
       laserEnabledTimer = null;
       socket = null;
