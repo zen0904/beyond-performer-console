@@ -493,7 +493,14 @@ button.st.out.on{box-shadow:none}
 .flow-tool-body .encoder{min-width:0}
 .flow-tool-body .cuegrid{grid-auto-rows:minmax(62px,1fr)}
 .flow-tool-body .pool-grid{grid-auto-rows:minmax(54px,auto)}
-.flow-next{flex-shrink:0;background:var(--panel2);font-size:.8em;color:var(--dim);padding:8px;line-height:1.35}
+.flow-next{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:5px;flex-shrink:0;background:var(--panel2);font-size:.8em;color:var(--dim);padding:7px;line-height:1.35}
+.flow-next>span{flex:1 1 180px}
+.flow-actions{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.flow-actions button{height:32px;min-width:60px;padding:0 9px;background:var(--raise);font-weight:700}
+.flow-actions button.primary{background:var(--blue);color:#fff}
+.flow-context>button{font:inherit;font-size:.82em;padding:3px 6px;background:var(--panel2);color:var(--txt);white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.flow-context>button:active{background:var(--blue)}
+
 @media(max-width:1100px){
   .program.workflow{grid-template-columns:calc(150px*var(--u)) minmax(250px,1fr) minmax(300px,.95fr)}
   .flow-step-tabs button{font-size:.75em}

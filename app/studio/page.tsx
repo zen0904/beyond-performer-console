@@ -57,12 +57,45 @@ export default function Studio() {
 
   const P = { s, send, be };
   const desk = layout === "desk";
+
+  // Stay within the existing Program surface. The steps navigate the actual
+  // Position/Shape/FX/Attribute/Cue editors and never submit a native write
+  // just because the user moved to the next step.
+  const nextFlow = () => {
+    if (flowStep === "position") {
+      setFlowStep("effect");
+      setEffectMode("source");
+    } else if (flowStep === "effect") {
+      if (effectMode === "source") setEffectMode("design");
+      else setFlowStep("adjust");
+    } else if (flowStep === "adjust") {
+      setFlowStep("cue");
+    }
+  };
+  const previousFlow = () => {
+    if (flowStep === "cue") setFlowStep("adjust");
+    else if (flowStep === "adjust") setFlowStep("effect");
+    else if (flowStep === "effect") {
+      if (effectMode === "design") setEffectMode("source");
+      else setFlowStep("position");
+    }
+  };
+  const nextLabel = flowStep === "position" ? "下一步：建立 Point / Line"
+    : flowStep === "effect" && effectMode === "source" ? "下一步：加入動畫／顏色 FX"
+    : flowStep === "effect" ? "下一步：調整控制參數"
+    : "下一步：選擇 Cue";
   let main: React.ReactNode;
   switch (page) {
     case "program": {
       const chosen = s.lasers.filter((laser) => s.selection.includes(laser.id));
       const runningFx = s.quickfx.filter((fx) => fx.playing);
       const activeCue = s.cues.find((cue) => cue.running);
+      const group = s.groups.find((g) => g.members.length > 0
+        && g.members.length === chosen.length
+        && g.members.every((id) => s.selection.includes(id)));
+      const zoneIds = [...new Set(chosen.flatMap((laser) => laser.zoneIds))];
+      const zoneLabels = zoneIds.map((id) => s.zones.find((z) => z.id === id)?.name ?? ("Zone " + id));
+      const fxCount = s.fx.filter((fx) => fx.enabled).length;
       main = <div className="program workflow">
         <section className="flow-select">
           <div className="flow-section-title">01 · Lasers / Groups</div>
@@ -70,10 +103,21 @@ export default function Studio() {
         </section>
         <section className="flow-stage">
           <div className="flow-context">
-            <b>{chosen.length ? chosen.map((laser) => laser.name).join(" · ") : "Select lasers / groups"}</b>
-            <span>{chosen.length} selected</span>
-            {runningFx.length > 0 && <span>{runningFx.map((fx) => fx.name || `FX ${fx.layer}/${fx.slot}`).join(" · ")}</span>}
-            {activeCue && <span>Cue {activeCue.page}/{activeCue.slot} · {activeCue.name}</span>}
+            <b>{chosen.length ? group ? group.name + " · " + chosen.length + " 台" :
+              chosen.map((laser) => laser.name).join(" · ") : "先選雷射或群組"}</b>
+            {chosen.length > 0 && zoneLabels.length > 0 &&
+              <button type="button" onClick={() => setPage("zones")}
+                title="查看目前選取雷射的 Studio Zone 對應">位置：{zoneLabels.join(" / ")}</button>}
+            <button type="button" onClick={() => { setFlowStep("effect"); setEffectMode("source"); }}>
+              圖形 {s.shapes.length}
+            </button>
+            <button type="button" onClick={() => { setFlowStep("effect"); setEffectMode("design"); }}>
+              FX {fxCount}
+            </button>
+            {runningFx.length > 0 && <span>QuickFX：{runningFx.map((fx) => fx.name || `FX ${fx.layer}/${fx.slot}`).join(" · ")}</span>}
+            {activeCue && <button type="button" onClick={() => setFlowStep("cue")}>
+              播放中 Cue {activeCue.page}/{activeCue.slot} · {activeCue.name}
+            </button>}
           </div>
           <StageView s={s} send={send} compact={!desk} />
         </section>
@@ -98,15 +142,35 @@ export default function Studio() {
             {flowStep === "cue" && <CueGrid {...P} cols={desk ? 8 : 6} rows={5} />}
           </div>
           <div className="flow-next">
-            {flowStep === "position" ? "Pick a Position preset or aim directly on the stage."
+            <span>{flowStep === "position"
+              ? "選好雷射／群組後，在舞台 Aim、Fan 或選 Position Preset。"
               : flowStep === "effect" ? (effectMode === "quick"
-                ? "Native BEYOND QuickFX applies to the selected zones."
-                : effectMode === "source" ? "Draw Point, Line and Shape sources for the Rust SDK renderer."
-                : "Point/Line/Color FX runs in Rust through BEYOND SDK Image; it is not yet a native BEYOND Cue.")
-              : flowStep === "adjust" ? "Adjust size, color and other live attributes for the selection."
+                ? "QuickFX 控制 BEYOND 原生效果；不是 Studio 圖形編輯器。"
+                : effectMode === "source"
+                ? "先建立 Point、Line、圖形，再進入 FX 編輯；兩個編輯器使用同一份 Studio 資料。"
+                : "Rust FX 透過 BEYOND SDK 預覽；要寫進既有原生 Cue，請到下一步選擇原生 Frame Update。")
+              : flowStep === "adjust"
+                ? "調整已選雷射／群組的即時參數；選取不會因為切換步驟而消失。"
               : be.name === "Windows / BEYOND native"
-                ? "Playback and Cue properties are native. Studio Store is not a BEYOND Cue write."
-                : "Tap a Cue to play, edit or store your programmer changes."}
+                ? "原生 Cue 需要明確選擇 Frame／動畫 Update；Studio Store 不會寫入原廠。"
+                : "選擇 Cue 再播放、編輯或儲存。"}
+            </span>
+            <div className="flow-actions">
+              {flowStep !== "position" &&
+                <button type="button" onClick={previousFlow}>上一步</button>}
+              {flowStep === "position" &&
+                <button type="button" onClick={() => { setFlowStep("effect"); setEffectMode("quick"); }}>
+                  直接使用 QuickFX
+                </button>}
+              {flowStep === "effect" && effectMode === "quick" &&
+                <button type="button" onClick={() => setEffectMode("source")}>
+                  改做 Point／Line
+                </button>}
+              {flowStep !== "cue" &&
+                <button type="button" className="primary" onClick={nextFlow}>{nextLabel}</button>}
+              {flowStep === "cue" &&
+                <button type="button" onClick={() => setPage("cues")}>開啟完整 Cue 編輯</button>}
+            </div>
           </div>
         </section>
       </div>;

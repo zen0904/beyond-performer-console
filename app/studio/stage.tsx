@@ -18,12 +18,23 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
   const [marquee, setMarquee] = useState<[Vec2, Vec2] | null>(null);
   const svg = useRef<SVGSVGElement>(null);
   const ptrs = useRef(new Map<number, Vec2>());
-  const gesture = useRef<{ base: Record<number, Vec2>; c: Vec2; d0: number; a0: number; aimStart?: Vec2 } | null>(null);
+  const gesture = useRef<{
+    base: Record<number, Vec2>; c: Vec2; d0: number; a0: number;
+    aimStart?: Vec2; aimPointer?: number; moved?: boolean;
+  } | null>(null);
   const sel = s.selection;
   const selL = s.lasers.filter((l) => sel.includes(l.id));
 
   const norm = (e: { clientX: number; clientY: number }): Vec2 => {
-    const r = svg.current!.getBoundingClientRect();
+    // Stage viewBox uses preserveAspectRatio=meet. DOM rect mapping is wrong
+    // whenever a wide iPad panel letterboxes the native 1000x600 stage.
+    const el = svg.current!;
+    const matrix = el.getScreenCTM();
+    if (matrix) {
+      const point = new DOMPoint(e.clientX, e.clientY).matrixTransform(matrix.inverse());
+      return { x: point.x / 500 - 1, y: 1 - (point.y - 20) / 260 };
+    }
+    const r = el.getBoundingClientRect();
     const sx = ((e.clientX - r.left) / r.width) * W, sy = ((e.clientY - r.top) / r.height) * H;
     return { x: sx / 500 - 1, y: 1 - (sy - 20) / 260 };
   };
@@ -48,11 +59,12 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
       return;
     }
     if (tool === "select" || !sel.length) { setMarquee([p, p]); return; }
-    // Aim: tap = whole selection to that point keeping relative layout; drag moves it.
+    // A tap aims on release. Do NOT move the beams on pointer-down: the
+    // second finger of a pinch would otherwise cause an unintended jump.
     const base = basePos();
     const c = centroid(base);
-    gesture.current = { base, c, d0: 0, a0: 0, aimStart: p };
-    pushPos(Object.fromEntries(Object.entries(base).map(([id, q]) => [id, { x: q.x - c.x + p.x, y: q.y - c.y + p.y }])));
+    gesture.current = { base, c, d0: 0, a0: 0, aimStart: p,
+      aimPointer: e.pointerId, moved: false };
   };
   const move = (e: PointerEvent<SVGSVGElement>) => {
     if (!ptrs.current.has(e.pointerId)) return;
@@ -70,18 +82,30 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
       return;
     }
     if (marquee) { setMarquee([marquee[0], p]); return; }
-    if (g?.aimStart) {
-      pushPos(Object.fromEntries(Object.entries(g.base).map(([id, q]) => [id, { x: q.x - g.c.x + p.x, y: q.y - g.c.y + p.y }])));
+    if (g?.aimStart && g.aimPointer === e.pointerId && ptrs.current.size === 1) {
+      if (!g.moved && Math.hypot(p.x - g.aimStart.x, p.y - g.aimStart.y) < 0.015) return;
+      g.moved = true;
+      pushPos(Object.fromEntries(Object.entries(g.base).map(([id, q]) =>
+        [id, { x: q.x - g.c.x + p.x, y: q.y - g.c.y + p.y }])));
     }
   };
   const up = (e: PointerEvent<SVGSVGElement>) => {
+    const g = gesture.current;
+    // A one-finger tap keeps tap-to-aim, but only when it really ended as
+    // one finger. Pointer cancel/lost capture never changes laser position.
+    if (e.type === "pointerup" && ptrs.current.size === 1
+        && g?.aimStart && g.aimPointer === e.pointerId && !g.moved) {
+      const p = norm(e);
+      pushPos(Object.fromEntries(Object.entries(g.base).map(([id, q]) =>
+        [id, { x: q.x - g.c.x + p.x, y: q.y - g.c.y + p.y }])));
+    }
     ptrs.current.delete(e.pointerId);
     if (marquee) {
       const [a, b] = marquee;
       const [x0, x1, y0, y1] = [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
       const hit = s.lasers.filter((l) => l.pos.x >= x0 && l.pos.x <= x1 && l.pos.y >= y0 && l.pos.y <= y1).map((l) => l.id);
       const tiny = Math.abs(a.x - b.x) + Math.abs(a.y - b.y) < 0.02;
-      if (!tiny) send({ t: "selectLasers", ids: e.shiftKey ? [...sel, ...hit] : hit });
+      if (e.type === "pointerup" && !tiny) send({ t: "selectLasers", ids: e.shiftKey ? [...new Set([...sel, ...hit])] : hit });
       setMarquee(null);
     }
     if (ptrs.current.size === 0) gesture.current = null;
@@ -131,7 +155,8 @@ export function StageView({ s, send, compact }: { s: StudioState; send: (c: Comm
         {!compact && <div className="seg right"><Btn on={view === "front"} onClick={() => setView("front")}>Front</Btn><Btn on={view === "top"} onClick={() => setView("top")}>Top</Btn></div>}
       </div>
       <svg ref={svg} className="stage" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet"
-        onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
+        onPointerDown={down} onPointerMove={move} onPointerUp={up}
+        onPointerCancel={up} onLostPointerCapture={up}>
         {/* Masks are a black cloth: beams can go anywhere, but whatever falls outside the safe
             area or on a mask is covered (not output). The covered part is drawn as a faint ghost. */}
         {(() => {
