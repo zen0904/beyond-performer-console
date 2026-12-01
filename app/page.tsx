@@ -909,10 +909,10 @@ export default function Home() {
     <main className="surface">
       <section className="top-row">
         <div className="console-brand" aria-label="BEYOND Performer Console">
-          <strong>BEYOND</strong>
-          <span>PERFORMER CONSOLE</span>
-        </div>
-        <div className="aux-encoders">
+          <div className="console-brand-mark">
+            <strong>BEYOND</strong>
+            <span>PERFORMER CONSOLE</span>
+          </div>
           <div className="console-mode-actions" aria-label="介面模式">
             <a className="console-mode-key" href="./studio.html?layout=touch" title="前往 Studio 編輯">
               STUDIO
@@ -923,6 +923,8 @@ export default function Home() {
               預覽
             </button>
           </div>
+        </div>
+        <div className="aux-encoders">
           <div className="caption" title={AUX_ENCODER_LEGEND[layer]}>AUX ENCODERS</div>
           {[1,2,3,4].map((n) => (
             <EndlessEncoder key={String(layer) + "-" + n} id={"AUX-E" + n}

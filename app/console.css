@@ -1514,3 +1514,153 @@ body {
   opacity:.96 !important;
   box-shadow:0 0 4px var(--ring-color,#d4e3d5) !important;
 }
+
+
+/* iPad Live: BEYOND logo tools sit alongside the logo, never above AUX encoders. */
+.console-brand{
+  display:flex;
+  flex-direction:row;
+  align-items:center;
+  justify-content:flex-start;
+  gap:clamp(5px,.75vw,13px);
+  min-width:0;
+  padding:0 clamp(3px,.45vw,8px) 0 0;
+}
+.console-brand-mark{
+  display:flex;
+  flex:0 0 auto;
+  flex-direction:column;
+  justify-content:center;
+  gap:1px;
+  min-width:0;
+}
+.console-brand-mark strong{
+  font-size:clamp(15px,1.65vw,27px);
+  line-height:1;
+}
+.console-brand-mark span{
+  font-size:clamp(5px,.52vw,9px);
+  line-height:1.1;
+}
+.console-brand .console-mode-actions{
+  position:static;
+  inset:auto;
+  z-index:8;
+  width:auto;
+  min-width:0;
+  height:auto;
+  flex:1 1 0;
+  display:flex;
+  align-items:center;
+  justify-content:flex-start;
+  gap:clamp(3px,.46vw,8px);
+}
+.console-brand .console-mode-key{
+  position:relative;
+  flex:1 1 0;
+  min-width:0;
+  max-width:112px;
+  height:clamp(22px,3.8vh,38px);
+  padding:0 clamp(3px,.4vw,7px);
+  border:1px solid rgba(197,232,226,.48);
+  border-radius:clamp(5px,.6vw,9px);
+  color:#e6faf0;
+  font:700 clamp(7px,.69vw,11px)/1 Arial,Helvetica,sans-serif;
+  text-shadow:0 1px 3px #07120d;
+  background:linear-gradient(150deg,rgba(203,244,229,.30) 0%,
+    rgba(117,170,167,.16) 45%,rgba(42,85,90,.30) 100%);
+  box-shadow:inset 0 1px 2px rgba(255,255,255,.56),
+    inset 0 -3px 6px rgba(11,43,46,.30),
+    0 2px 5px rgba(0,0,0,.5);
+  backdrop-filter:blur(5px) saturate(1.25);
+  -webkit-backdrop-filter:blur(5px) saturate(1.25);
+}
+.console-brand .console-mode-key::after{
+  left:36%;
+  width:28%;
+  height:2px;
+  bottom:2px;
+  opacity:.72;
+}
+.console-brand .console-mode-key:disabled{opacity:.4}
+
+/* On landscape iPads, Grid2 is a square whose width follows its height.
+   The previous fixed 32% column left a wide unused gutter before Grid1.
+   Use that square's expected height to place Grid1 immediately next to it.
+   Apply the same divider to FX, CC, Q-Shift, encoders and faders. */
+.grid-row,
+.console-control-band,
+.row-encoder-banks,
+.fader-row{
+  grid-template-columns:minmax(0,min(29%,41dvh)) minmax(0,1fr);
+  column-gap:clamp(4px,.48vw,8px);
+}
+.grid2{
+  width:100%;
+  height:min(100%,100cqh);
+  gap:clamp(2px,.33vw,5px);
+}
+.grid2>.pad{
+  width:91%;
+  height:91%;
+}
+
+/* Soft, translucent silicone keycaps: dark hardware can be seen through
+   them. Retain original Cue PNGs, FX thumbnails and native active states. */
+.pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active){
+  border:1px solid rgba(205,237,235,.44) !important;
+  border-radius:clamp(4px,.45vw,7px);
+  background:linear-gradient(155deg,
+    rgba(217,239,241,.43) 0%,
+    rgba(150,189,194,.28) 35%,
+    rgba(80,116,132,.25) 72%,
+    rgba(41,75,90,.34) 100%) !important;
+  box-shadow:inset 0 1px 2px rgba(255,255,255,.62),
+    inset 0 -3px 7px rgba(13,35,51,.30),
+    0 2px 4px rgba(0,0,0,.55) !important;
+}
+.pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active)::after{
+  inset:5%;
+  border-radius:clamp(3px,.34vw,6px);
+  background:linear-gradient(170deg,
+    rgba(227,248,250,.30) 0%,
+    rgba(167,206,210,.20) 40%,
+    rgba(77,115,129,.13) 100%) !important;
+  box-shadow:inset 0 1px 2px rgba(255,255,255,.28),
+    inset 0 -2px 4px rgba(30,57,75,.25) !important;
+  opacity:1 !important;
+}
+/* Keep the original four paired color banks, but translucent. */
+.grid2 .pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active){
+  background:linear-gradient(150deg,
+    color-mix(in srgb,var(--idle-hardware),transparent 57%),
+    color-mix(in srgb,var(--idle-hardware),#15252c 74%)) !important;
+}
+.grid2 .pad:not(.native-cue):not(.native-fx-populated):not(.is-active):not(.beyond-active)::after{
+  background:linear-gradient(175deg,
+    color-mix(in srgb,var(--idle-hardware),transparent 52%),
+    color-mix(in srgb,var(--idle-hardware),transparent 80%)) !important;
+}
+.pad:not(.native-cue):not(.native-fx-populated)>span{
+  color:#e5f0ec;
+  text-shadow:0 1px 2px #001015b8;
+}
+.grid2 .pad:not(.native-cue):not(.native-fx-populated)>span{
+  color:#102328;
+  text-shadow:0 1px 1px rgba(255,255,255,.23);
+}
+.pad[data-control-id^="MASTER-"][data-native-status="unknown"]:not(.is-active){
+  --state-color:#83cbb5;
+}
+.pad[data-control-id="MASTER-4"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(155deg,rgba(247,119,138,.44),rgba(136,34,57,.33)) !important;
+}
+.pad[data-control-id="MASTER-4"][data-native-status="off"]:not(.is-active)::after{
+  background:linear-gradient(155deg,rgba(255,146,157,.36),rgba(124,38,58,.23)) !important;
+}
+.pad[data-control-id="MASTER-2"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(155deg,rgba(240,180,183,.26),rgba(154,80,91,.28)) !important;
+}
+.pad[data-control-id="MASTER-3"][data-native-status="off"]:not(.is-active){
+  background:linear-gradient(155deg,rgba(250,215,145,.27),rgba(149,114,60,.24)) !important;
+}
