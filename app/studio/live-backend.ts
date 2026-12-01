@@ -622,7 +622,13 @@ export class LiveBackend implements Backend {
       presets: p.presets ?? this.state.presets,
       cues: p.cues?.map((cue) => {
         const old = this.state.cues.find((c) => c.page === cue.page && c.slot === cue.slot);
-        return old ? { ...cue, nativeCueType: old.nativeCueType,
+        // BEYOND's original Cue caption and color are authoritative for
+        // populated native cells. A later Studio programmer update must not
+        // paint its older local copy over a newly renamed native Cue.
+        return old ? { ...cue,
+          ...(old.nativeThumbnail || old.nativeCueType !== undefined
+            ? { name: old.name, color: old.color } : {}),
+          nativeCueType: old.nativeCueType,
           nativeBrightness: old.nativeBrightness,
           nativeAnimationSpeed: old.nativeAnimationSpeed,
           nativeThumbnail: old.nativeThumbnail } : cue;
