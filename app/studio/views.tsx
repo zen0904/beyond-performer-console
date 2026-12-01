@@ -366,11 +366,12 @@ function NativeFrameVectors({ frame, selected, onSelect, preview, onDrag, onDrop
   </svg>;
 }
 
-function NativeCuePointEditor({ s, send, cue }: {
-  s: StudioState; send: (c: Command) => void; cue: Cue;
+function NativeCuePointEditor({ s, send, cue, timeMs }: {
+  s: StudioState; send: (c: Command) => void; cue: Cue; timeMs: number;
 }) {
   const [frameIndex, setFrameIndex] = useState(1);
   const [nativeFps, setNativeFps] = useState(30);
+  const [nativeBpm, setNativeBpm] = useState(120);
   const [pointIndex, setPointIndex] = useState(1);
   const [draft, setDraft] = useState({ x: "", y: "", z: "", r: "", g: "", b: "", blanked: false });
   const vectors = s.nativeCueVectors?.page === cue.page
@@ -428,8 +429,7 @@ function NativeCuePointEditor({ s, send, cue }: {
       {frame && <div className="row">
         <Btn kind="store" disabled={!s.shapes.length}
           onClick={() => send({ t: "updateNativeCueFrame", page: cue.page,
-            slot: cue.slot, frame: frameIndex,
-            timeMs: s.fxFramePreview?.timeMs ?? 0 })}>
+            slot: cue.slot, frame: frameIndex, timeMs, bpm: nativeBpm })}>
           將 Studio Point／Line／FX 寫入原生 Frame {frameIndex}
         </Btn>
         <span className="muted">覆寫此 Frame 的掃描點；動態 FX 為目前時間快照，原 Cue 其他 Frame 不變。Workspace 存檔請用 Save BEYOND Workspace。</span>
@@ -437,12 +437,14 @@ function NativeCuePointEditor({ s, send, cue }: {
       {frame && vectors.frames.length > 1 && <div className="row">
         <Btn kind="store" disabled={!s.shapes.length}
           onClick={() => send({ t: "updateNativeCueAnimation", page: cue.page,
-            slot: cue.slot, timeMs: s.fxFramePreview?.timeMs ?? 0, fps: nativeFps })}>
+            slot: cue.slot, timeMs, fps: nativeFps, bpm: nativeBpm })}>
           將 Studio 動態效果寫入全部 {vectors.frames.length} 個原生 Frames
         </Btn>
         <label>取樣 FPS <input type="number" min={1} step="any" value={nativeFps}
           onChange={e => setNativeFps(Number(e.target.value))} /></label>
-        <span className="muted">依 FPS 逐格取樣 Point／Line／Color／FX，覆寫此 Cue 所有既有 Frames；不建立空白 Cue。原廠 Cue 播放速度沿用原設定。</span>
+        <label>FX BPM <input type="number" min={1} step="any" value={nativeBpm}
+          onChange={e => setNativeBpm(Number(e.target.value))} /></label>
+        <span className="muted">從上方 Time 預覽位置開始，以 FPS／BPM 逐格取樣 Point／Line／Color／FX，覆寫此 Cue 所有既有 Frames；不建立空白 Cue。原廠 Cue 播放速度沿用原設定。</span>
       </div>}
       {frame && <NativeFrameVectors frame={frame} selected={pointIndex} onSelect={setPointIndex}
         preview={draggingPoint === pointIndex ? { x: Number(draft.x), y: Number(draft.y) } : undefined}
@@ -524,7 +526,7 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
             onChange={(e) => setFrameTimeMs(Math.max(0, Math.trunc(Number(e.target.value))))} /></label>
           <span className="muted">Original BEYOND-rendered PNG, not editable vector points</span>
         </div>}
-        {hasNativeFrame && <NativeCuePointEditor s={s} send={send} cue={cue} />}
+        {hasNativeFrame && <NativeCuePointEditor s={s} send={send} cue={cue} timeMs={frameTimeMs} />}
         <div className="ce-grid">
           <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>

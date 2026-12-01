@@ -1022,7 +1022,7 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot,
             startTimeSeconds: cmd.timeMs / 1000, fps: cmd.fps,
             shapes: this.state.shapes, fx: this.state.fx,
-            frame: this.state.frame, bpm: 120,
+            frame: this.state.frame, bpm: cmd.bpm ?? 120,
             // BEYOND applies its own projection Zone geometry, BAM and
             // safety after a native Cue Frame is rendered. Do not bake them
             // into source points and accidentally apply them twice.
@@ -1072,7 +1072,7 @@ export class LiveBackend implements Backend {
             page: cmd.page, slot: cmd.slot, frameIndex: cmd.frame,
             shapes: this.state.shapes, fx: this.state.fx,
             frame: this.state.frame, timeSeconds: cmd.timeMs / 1000,
-            bpm: 120,
+            bpm: cmd.bpm ?? 120,
             // BEYOND applies its own projection Zone geometry, BAM and
             // safety after a native Cue Frame is rendered. Do not bake them
             // into source points and accidentally apply them twice.

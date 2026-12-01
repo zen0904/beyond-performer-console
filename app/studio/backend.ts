@@ -24,8 +24,8 @@ export type Command =
   | { t: "previewFxFrame"; timeMs: number }
   | { t: "saveNativeWorkspace" }
   | { t: "loadNativeCuePoints"; page: number; slot: number }
-  | { t: "updateNativeCueFrame"; page: number; slot: number; frame: number; timeMs: number }
-  | { t: "updateNativeCueAnimation"; page: number; slot: number; timeMs: number; fps: number }
+  | { t: "updateNativeCueFrame"; page: number; slot: number; frame: number; timeMs: number; bpm?: number }
+  | { t: "updateNativeCueAnimation"; page: number; slot: number; timeMs: number; fps: number; bpm?: number }
   | { t: "setNativeCuePoint"; page: number; slot: number; frame: number; point: number;
       x?: number; y?: number; z?: number;
       r?: number; g?: number; b?: number; blanked?: boolean }
