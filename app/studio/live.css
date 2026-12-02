@@ -161,22 +161,30 @@
 .tc-fx-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:4px}
 .tc-fx-grid .lv-fxchip{min-height:0}
 
-/* ===== modern flat faders ===== */
-.lv-faders .sfader{background:#222;border:1px solid #2e2e2e;padding:10px 6px 10px;border-radius:8px}
-.lv-faders .sfader-val{font:600 1em "Segoe UI",system-ui,sans-serif;color:#fff}
-.lv-faders .sfader-track{position:relative;width:calc(10px*var(--u));border:none;border-radius:999px;background:#111;overflow:visible}
-.lv-faders .sfader-track::before{display:none}
-.lv-faders .sfader-fill{left:0;right:0;border-radius:999px;background:var(--blue);opacity:1}
-.lv-faders .sfader-cap{left:50%;width:calc(34px*var(--u));height:calc(18px*var(--u));transform:translateX(-50%);
-  border:none;border-radius:6px;background:#eceff3;box-shadow:0 1px 3px rgba(0,0,0,.5)}
-.lv-faders .sfader-cap::after{content:"";position:absolute;left:50%;top:50%;width:14px;height:2px;transform:translate(-50%,-50%);background:#9aa0a8;border-radius:2px}
-.lv-faders .sfader.touching .sfader-cap{background:#fff;box-shadow:0 0 0 2px var(--blue-line),0 1px 3px rgba(0,0,0,.5)}
-.lv-faders .sfader-label{font-size:.85em;color:#bfbfbf;font-weight:600;margin-top:6px}
+/* ===== graphite channel faders ===== */
+.lv-faders .sfader{background:linear-gradient(#2a2a2d,#202023);border:1px solid #333;border-radius:10px;padding:10px 6px 10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.lv-faders .sfader-val{font:600 .95em ui-monospace,"SF Mono",Consolas,monospace;color:#e8e8ea}
+.lv-faders .sfader-track{position:relative;width:calc(8px*var(--u));border:none;border-radius:999px;
+  background:#131315;box-shadow:inset 0 0 0 1px rgba(0,0,0,.8),inset 0 2px 4px rgba(0,0,0,.7);overflow:visible}
+/* side tick scale */
+.lv-faders .sfader-track::before{content:"";position:absolute;left:calc(100% + 7px);top:4px;bottom:4px;width:7px;
+  background:repeating-linear-gradient(transparent 0 calc(10% - 1px),#4a4a4e calc(10% - 1px) 10%);opacity:.7}
+.lv-faders .sfader-track::after{content:"";position:absolute;right:calc(100% + 7px);top:4px;bottom:4px;width:7px;
+  background:repeating-linear-gradient(transparent 0 calc(10% - 1px),#4a4a4e calc(10% - 1px) 10%);opacity:.7}
+.lv-faders .sfader-fill{left:0;right:0;border-radius:999px;
+  background:linear-gradient(var(--blue-line),var(--blue));box-shadow:0 0 6px rgba(90,160,255,.35)}
+.lv-faders .sfader-cap{left:50%;width:calc(38px*var(--u));height:calc(22px*var(--u));transform:translateX(-50%);
+  border:1px solid #16181b;border-radius:6px;
+  background:linear-gradient(#45494f 0%,#34373c 45%,#2a2c30 55%,#303338 100%);
+  box-shadow:0 2px 5px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.18),inset 0 -1px 0 rgba(0,0,0,.4)}
+.lv-faders .sfader-cap::after{content:"";position:absolute;left:5px;right:5px;top:50%;height:2px;transform:translateY(-50%);
+  background:var(--blue-line);border-radius:2px;box-shadow:0 0 6px var(--blue-line)}
+.lv-faders .sfader.touching .sfader-cap{box-shadow:0 2px 8px rgba(0,0,0,.6),0 0 0 2px var(--blue-line),inset 0 1px 0 rgba(255,255,255,.2)}
+.lv-faders .sfader-label{font-size:.85em;color:#cfcfcf;font-weight:600;margin-top:6px}
 
-/* hue fader: rainbow track, cap is a ring in the current colour */
-.lv-faders .sfader.hue .sfader-track{width:calc(14px*var(--u));background:linear-gradient(to top,
-  #ff0000 0%,#ffff00 17%,#00ff00 33%,#00ffff 50%,#0000ff 67%,#ff00ff 83%,#ff0000 100%)}
-.lv-faders .sfader.hue .sfader-cap{width:calc(32px*var(--u));height:calc(18px*var(--u));
-  border:3px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.6)}
-.lv-faders .sfader.hue .sfader-cap::after{display:none}
-.tc-punch-l .lv-fader .sfader{background:#222;border:1px solid #2e2e2e}
+/* hue fader: rainbow slot, cap carries the current colour on its indicator line */
+.lv-faders .sfader.hue .sfader-track{width:calc(12px*var(--u));background:linear-gradient(to top,
+  #ff0000 0%,#ffff00 17%,#00ff00 33%,#00ffff 50%,#0000ff 67%,#ff00ff 83%,#ff0000 100%);
+  box-shadow:inset 0 0 0 1px rgba(0,0,0,.7)}
+.lv-faders .sfader.hue .sfader-track::before,.lv-faders .sfader.hue .sfader-track::after{opacity:.4}
+.lv-faders .sfader.hue .sfader-cap::after{height:5px;border-radius:3px;background:currentColor;box-shadow:0 0 8px currentColor}

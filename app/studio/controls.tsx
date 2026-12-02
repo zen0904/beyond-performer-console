@@ -55,7 +55,9 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hu
       <div className="sfader-val" style={hue ? { color: capColor } : undefined}>{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>
       <div className="sfader-track" {...handlers} onDoubleClick={() => onChange(max)}>
         {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />}
-        <div className="sfader-cap" style={{ bottom: `calc(${pct}% - ${pct * 0.26}px)`, background: capColor }} />
+        <div className="sfader-cap" style={hue
+          ? { bottom: `calc(${pct}% - ${pct * 0.26}px)`, color: capColor }
+          : { bottom: `calc(${pct}% - ${pct * 0.26}px)`, background: color }} />
       </div>
       <div className="sfader-label">{label}</div>
     </div>
