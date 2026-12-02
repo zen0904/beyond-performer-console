@@ -64,6 +64,49 @@ export function NameDialog({ title, initial, onDone }: { title: string; initial:
   );
 }
 
+/* ───────────── Phase fan: stagger a value across the selected lasers ───────────── */
+type FanShape = "ramp" | "center" | "alt" | "zero";
+function PhaseFan({ s, send }: { s: StudioState; send: (c: Command) => void }) {
+  const [attr, setAttr] = useState<"phase" | "offset">("phase");
+  const [span, setSpan] = useState(1); // fraction of the full range spread over the group
+  const [shape, setShape] = useState<FanShape>("ramp");
+  const [rev, setRev] = useState(false);
+  const [order, setOrder] = useState<"stage" | "select">("stage");
+  const sel = s.lasers.filter((l) => s.selection.includes(l.id));
+  const list = order === "stage" ? [...sel].sort((a, b) => a.stage.x - b.stage.x) : s.selection.map((id) => sel.find((l) => l.id === id)!).filter(Boolean);
+  const ordered = rev ? [...list].reverse() : list;
+  const max = attr === "phase" ? 360 : 1;
+  const value = (i: number, n: number) => {
+    if (n < 2 || shape === "zero") return 0;
+    const t = i / (n - 1);
+    const f = shape === "ramp" ? t : shape === "center" ? Math.abs(t - 0.5) * 2 : i % 2;
+    return f * span * max * (shape === "alt" ? 0.5 : 1);
+  };
+  const apply = () => ordered.forEach((l, i) => send({ t: "setAttr", ids: [l.id], attr, value: value(i, ordered.length) }));
+  return (
+    <div className="phasefan">
+      <div className="seg">
+        <Btn on={attr === "phase"} onClick={() => setAttr("phase")}>Phase</Btn>
+        <Btn on={attr === "offset"} onClick={() => setAttr("offset")}>Offset</Btn>
+      </div>
+      <div className="seg">
+        {([["ramp", "Fan →"], ["center", "From centre"], ["alt", "Alternate"], ["zero", "Zero"]] as [FanShape, string][]).map(([k, l]) =>
+          <Btn key={k} on={shape === k} onClick={() => setShape(k)}>{l}</Btn>)}
+      </div>
+      <div className="seg">
+        <Btn on={order === "stage"} onClick={() => setOrder("stage")}>Left → right</Btn>
+        <Btn on={order === "select"} onClick={() => setOrder("select")}>Select order</Btn>
+        <Btn on={rev} onClick={() => setRev(!rev)}>Reverse</Btn>
+      </div>
+      <Encoder label={`Fan ${attr === "phase" ? "span" : "amount"}`} value={span} min={0} max={1} fmt={(v) => attr === "phase" ? deg(v * 360) : pct(v)} onChange={setSpan} reset={1} />
+      <Btn kind="store" disabled={ordered.length < 2 && shape !== "zero"} onClick={apply}>
+        Apply to {ordered.length} laser{ordered.length === 1 ? "" : "s"}
+      </Btn>
+      <span className="muted">{ordered.length ? ordered.map((l, i) => `${l.id}:${attr === "phase" ? Math.round(value(i, ordered.length)) + "°" : Math.round(value(i, ordered.length) * 100) + "%"}`).join("  ") : "Select lasers first"}</span>
+    </div>
+  );
+}
+
 /* ───────────── Attribute encoder bar ───────────── */
 const ATTR_PAGES = ["Position", "Geometry", "Shape", "Color", "FX", "Animation", "Output"] as const;
 type AttrPage = (typeof ATTR_PAGES)[number];
@@ -96,6 +139,7 @@ export function AttributeBar({ s, send, be }: P) {
         {banks > 1 && <div className="seg">{Array.from({ length: banks }, (_, i) => <Btn key={i} on={bank === i} onClick={() => setBank(i)}>Bank {i + 1}</Btn>)}</div>}
         <span className="attr-sel">{sel.length ? `${sel.length} laser${sel.length > 1 ? "s" : ""}${sel.length > 1 ? " · relative" : ""} → Zone live control` : "No selection"}</span>
       </div>
+      {(page === "FX" || page === "Animation") && sel.length > 1 && <PhaseFan s={s} send={send} />}
       <div className="encoders">
         {shown.map(([label, attr, v, min, max, fmt, f]) => (
           <Encoder key={attr + label} label={label} value={v} min={min} max={max} fmt={fmt} cap={f ? cap(be, f) : undefined}

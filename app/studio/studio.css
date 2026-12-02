@@ -628,3 +628,7 @@ button.st.out.on{box-shadow:none}
  .native-ugc-values{gap:3px}
  .native-ugc-control{padding:3px}
 }
+/* phase fan */
+.phasefan{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:4px;margin-bottom:4px;background:var(--panel2,#383838);border:1px solid #555}
+.phasefan .encoder{width:calc(190px*var(--u))}
+.phasefan .muted{flex-basis:100%;font-family:Consolas,monospace;font-size:.85em}
