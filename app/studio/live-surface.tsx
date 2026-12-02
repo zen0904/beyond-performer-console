@@ -144,6 +144,7 @@ export function LiveSurface() {
           </select>
         </div>
         <span className="lv-bpm"><b>{s.master.bpm.toFixed(1)}</b> BPM</span>
+        <a className="lv-studio" href="./timecode">時間碼</a>
         <a className="lv-studio" href="./studio?layout=touch">Studio</a>
       </header>
 
