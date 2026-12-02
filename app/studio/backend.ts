@@ -35,6 +35,8 @@ export type Command =
   | { t: "setShapes"; shapes: ShapeObj[] }
   | { t: "setFrame"; key: string; value: number }
   | { t: "setEffect"; fx: FxNode[] }
+  | { t: "storeLook"; name: string }
+  | { t: "deleteLook"; id: number }
   | { t: "setZoneGeometry"; zone: number; key: keyof ZoneGeometry | "reset"; value: number }
   | { t: "setZoneMesh"; zone: number; points: Vec2[]; cols?: number; rows?: number }
   | { t: "setZone"; zone: number; patch: { enabled?: boolean; live?: Partial<Zone["live"]> } }
@@ -301,6 +303,11 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     case "setShapes": return { ...s, shapes: c.shapes };
     case "setFrame": return { ...s, frame: { ...s.frame, [c.key]: c.value } };
     case "setEffect": return { ...s, fx: c.fx };
+    case "storeLook": {
+      const id = Math.max(0, ...s.userLooks.map((l) => l.id)) + 1;
+      return { ...s, userLooks: [...s.userLooks, { id, name: c.name || `Look ${id}`, shapes: s.shapes.map((x) => ({ ...x })), fx: s.fx.map((x) => ({ ...x })) }] };
+    }
+    case "deleteLook": return { ...s, userLooks: s.userLooks.filter((l) => l.id !== c.id) };
     case "setZoneGeometry":
       return { ...s, zones: s.zones.map((z) => z.id !== c.zone ? z
         : { ...z, geometry: c.key === "reset" ? defaultGeometry() : { ...z.geometry, [c.key]: c.value } }) };

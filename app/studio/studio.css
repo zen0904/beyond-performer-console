@@ -642,3 +642,8 @@ button.st.out.on{box-shadow:none}
 .look.on{border:2px solid var(--run,#4cd04c)}
 .look:disabled{opacity:.4}
 .looks-foot{display:flex;gap:8px;align-items:center;padding:4px;background:#2a2a2a;border:1px solid #444}
+.looks-bar{display:flex;gap:8px;align-items:center;padding:2px}
+.look.mine{border-color:var(--amber,#f0b020)}
+.look-del{position:absolute;top:2px;right:4px;font-size:.8em;color:#f88;cursor:pointer;opacity:.6}
+.look-del:hover{opacity:1}
+.look{position:relative}

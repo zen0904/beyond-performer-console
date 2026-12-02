@@ -226,6 +226,8 @@ export type NativeCueVectorFrame = {
   points: NativeCuePoint[];
 };
 
+export type UserLook = { id: number; name: string; shapes: ShapeObj[]; fx: FxNode[] };
+
 export type StudioState = {
   connected: boolean;
   nativeCueAnimationWriter?: boolean;
@@ -255,6 +257,7 @@ export type StudioState = {
   safety: Safety;
   master: Master;
   quickfx: QuickFx[];
+  userLooks: UserLook[];
   timeline: Timeline;
   timecode: Timecode;
   workspace: Workspace;
@@ -409,6 +412,7 @@ export function initialState(): StudioState {
       autosave: "—", recent: ["Demo Show.bwx", "Club Night.bwx", "Festival 2026.bwx"],
       page: 1, pages: ["Intro", "Main", "Drops", "Outro"],
     },
+    userLooks: [],
     log: [],
   };
 }

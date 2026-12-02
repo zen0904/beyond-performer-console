@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState, type PointerEvent } from "react";
 import type { Backend, Command, Feature } from "./backend";
 import {
   cueKey, gridMesh, hasLiveOffset, attrFamily, NATIVE_UGC_FIELDS,
-  type Cue, type FxCategory, type Laser, type FxNode, type Master, type PoolKind, type ShapeKind, type ShapeObj,
+  type Cue, type FxCategory, type Laser, type FxNode, type UserLook, type Master, type PoolKind, type ShapeKind, type ShapeObj,
   type NativeCueVectorFrame, type NativeUgcField, type StudioState, type Vec2, type ZoneGeometry,
 } from "./model";
 import { Btn, CapBadge, Encoder, Fader, Tabs, XYPad } from "./controls";
@@ -881,9 +881,26 @@ export function LooksPalette({ s, send }: P) {
     }
     setApplied(look.name);
   };
+  const applyUser = (u: UserLook) => {
+    send({ t: "setShapes", shapes: u.shapes.map((x) => ({ ...x })) });
+    send({ t: "setEffect", fx: u.fx.map((x) => ({ ...x })) });
+    setApplied(u.name);
+  };
+  const [naming, setNaming] = useState(false);
   return (
     <div className="looks">
+      <div className="looks-bar">
+        <Btn kind="store" disabled={!s.shapes.length && !s.fx.length} onClick={() => setNaming(true)}>＋ 存成我的 Look</Btn>
+        <span className="muted">built-in {LOOKS.length} · 我的 {s.userLooks.length}</span>
+      </div>
       <div className="looks-grid">
+        {s.userLooks.map((u) => (
+          <button key={"u" + u.id} className={`look mine ${applied === u.name ? "on" : ""}`} onClick={() => applyUser(u)}>
+            <svg viewBox="-1.2 -1.2 2.4 2.4"><ShapePath o={{ id: 0, kind: u.shapes[0]?.kind ?? "circle", x: 0, y: 0, sx: 0.85, sy: 0.85, rot: 0, color: u.shapes[0]?.color ?? "#4cd04c" }} /></svg>
+            <span>{u.name}</span>
+            <i className="look-del" onClick={(e) => { e.stopPropagation(); send({ t: "deleteLook", id: u.id }); }}>✕</i>
+          </button>
+        ))}
         {LOOKS.map((look) => (
           <button key={look.name} className={`look ${applied === look.name ? "on" : ""}`} onClick={() => apply(look)} disabled={!sel.length}>
             <svg viewBox="-1.2 -1.2 2.4 2.4"><ShapePath o={{ id: 0, kind: look.icon, x: 0, y: 0, sx: 0.85, sy: 0.85, rot: 0, color: look.color }} /></svg>
@@ -891,6 +908,7 @@ export function LooksPalette({ s, send }: P) {
           </button>
         ))}
       </div>
+      {naming && <NameDialog title="存成我的 Look" initial={`Look ${s.userLooks.length + 1}`} onDone={(n) => { setNaming(false); if (n) send({ t: "storeLook", name: n }); }} />}
       <div className="looks-foot">
         {!sel.length ? <span className="muted">先選雷射，再點一個 Look 就直接出效果</span>
           : applied ? <>

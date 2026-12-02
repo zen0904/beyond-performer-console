@@ -1350,6 +1350,7 @@ export class LiveBackend implements Backend {
         break;
       }
       case "setShapes": case "setFrame": case "setEffect":
+      case "storeLook": case "deleteLook":
       case "setZoneBam":
         this.apply(cmd);
         this.scheduleRender();
