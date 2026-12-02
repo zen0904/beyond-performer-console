@@ -202,12 +202,22 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
           const active = s.activePresets[kind] === id;
           const col = kind === "color" && p ? Object.values(p.values)[0]?.color : undefined;
           return (
-            <button key={id} onClick={() => tap(id)}
-              className={`pslot ${p ? "used" : "empty"} ${active ? "active" : ""} ${p?.modified ? "modified" : ""} ${pick === id || multi.includes(id) ? "picked" : ""}`}>
+            <SwipeCell key={id} onTap={() => tap(id)}
+              className={`pslot ${p ? "used" : "empty"} ${active ? "active" : ""} ${p?.modified ? "modified" : ""} ${pick === id || multi.includes(id) ? "picked" : ""}`}
+              actions={p ? [
+                { label: "Apply", kind: "go", run: () => send({ t: "applyPreset", kind, id, ids: s.selection }) },
+                { label: "Update", kind: "store", run: () => send({ t: "storePreset", kind, id, ids: s.selection, name: p.name }) },
+                { label: "Rename", run: () => setRename(id) },
+                { label: "Copy →", run: () => { setMode("copy"); setPick(id); } },
+                { label: "Delete", kind: "danger", run: () => send({ t: "presetOp", kind, op: "delete", id }) },
+                { label: "Release", run: () => send({ t: "presetOp", kind, op: "release", id: 0 }) },
+              ] : [
+                { label: "Store here", kind: "store", run: () => send({ t: "storePreset", kind, id, ids: s.selection }) },
+              ]}>
               <span className="pnum">{id}</span>
               {col && <i className="pswatch" style={{ background: `rgb(${col.r * 255},${col.g * 255},${col.b * 255})` }} />}
               <span className="pname">{p?.name ?? ""}</span>
-            </button>
+            </SwipeCell>
           );
         })}
       </div>
@@ -219,47 +229,55 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
 
 /* ───────────── MA3-style press-and-slide menu ───────────── */
 export type SwipeAction = { label: string; kind?: "danger" | "store" | "go"; run: () => void };
+// MA3-style: on touch, press-and-hold then slide to an action and release.
+// On desktop, right-click (or press-hold) opens the same menu; click an item to run.
 export function SwipeCell({ className, style, actions, onTap, hold = 200, children }: {
   className?: string; style?: React.CSSProperties; actions: SwipeAction[]; onTap?: () => void; hold?: number; children: React.ReactNode;
 }) {
-  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; click: boolean } | null>(null);
   const [hi, setHi] = useState(-1);
   const start = useRef<{ x: number; y: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const opened = useRef(false);
   const ITEM = 46;
-  const open = (x: number, y: number) => { opened.current = true; setMenu({ x, y }); setHi(0); };
-  const pick = (y: number) => { if (!menu) return; const i = Math.round((y - menu.y) / ITEM) + Math.floor(actions.length / 2); setHi(Math.max(-1, Math.min(actions.length - 1, i >= 0 && i < actions.length ? i : -1))); };
+  const offset = Math.floor(actions.length / 2);
+  const open = (x: number, y: number, click = false) => { opened.current = true; setMenu({ x, y, click }); setHi(click ? -1 : 0); };
+  const pick = (y: number) => { setMenu((m) => { if (m) setHi(() => { const i = Math.round((y - m.y) / ITEM) + offset; return i >= 0 && i < actions.length ? i : -1; }); return m; }); };
   const down = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     start.current = { x: e.clientX, y: e.clientY }; opened.current = false;
     timer.current = setTimeout(() => start.current && open(start.current.x, start.current.y), hold);
   };
   const move = (e: React.PointerEvent) => {
-    if (!start.current) return;
+    if (!start.current || (menu && menu.click)) return;
     const dy = e.clientY - start.current.y, dx = e.clientX - start.current.x;
     if (!opened.current && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { if (timer.current) clearTimeout(timer.current); open(start.current.x, start.current.y); }
     if (opened.current) pick(e.clientY);
   };
   const end = (cancelled = false) => {
     if (timer.current) clearTimeout(timer.current);
+    if (menu && menu.click) { start.current = null; return; } // keep click-menu open
     const wasOpen = opened.current, h = hi;
     start.current = null; opened.current = false; setMenu(null); setHi(-1);
     if (cancelled) return;
     if (wasOpen) { if (h >= 0) actions[h].run(); } else onTap?.();
   };
+  const close = () => { setMenu(null); setHi(-1); opened.current = false; };
   return (
     <>
       <button type="button" className={className} style={style}
         onPointerDown={down} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)}
-        onContextMenu={(e) => e.preventDefault()}>{children}</button>
-      {menu && (
-        <div className="swipe-menu" style={{ left: menu.x, top: menu.y - Math.floor(actions.length / 2) * ITEM }}>
+        onContextMenu={(e) => { e.preventDefault(); if (timer.current) clearTimeout(timer.current); open(e.clientX, e.clientY, true); }}>{children}</button>
+      {menu && (<>
+        {menu.click && <div className="swipe-backdrop" onPointerDown={close} onContextMenu={(e) => { e.preventDefault(); close(); }} />}
+        <div className={`swipe-menu ${menu.click ? "click" : ""}`} style={{ left: menu.x, top: menu.y - offset * ITEM }}>
           {actions.map((a, i) => (
-            <div key={a.label} className={`swipe-item ${a.kind ?? ""} ${i === hi ? "on" : ""}`}>{a.label}</div>
+            <div key={a.label} className={`swipe-item ${a.kind ?? ""} ${i === hi ? "on" : ""}`}
+              onPointerDown={menu.click ? (e) => { e.stopPropagation(); a.run(); close(); } : undefined}>{a.label}</div>
           ))}
         </div>
-      )}
+      </>)}
     </>
   );
 }
@@ -951,17 +969,24 @@ export function LooksPalette({ s, send }: P) {
       </div>
       <div className="looks-grid">
         {s.userLooks.map((u) => (
-          <button key={"u" + u.id} className={`look mine ${applied === u.name ? "on" : ""}`} onClick={() => applyUser(u)}>
+          <SwipeCell key={"u" + u.id} className={`look mine ${applied === u.name ? "on" : ""}`} onTap={() => applyUser(u)}
+            actions={[
+              { label: "Apply", kind: "go", run: () => applyUser(u) },
+              { label: "Delete", kind: "danger", run: () => send({ t: "deleteLook", id: u.id }) },
+            ]}>
             <svg viewBox="-1.2 -1.2 2.4 2.4"><ShapePath o={{ id: 0, kind: u.shapes[0]?.kind ?? "circle", x: 0, y: 0, sx: 0.85, sy: 0.85, rot: 0, color: u.shapes[0]?.color ?? "#4cd04c" }} /></svg>
             <span>{u.name}</span>
-            <i className="look-del" onClick={(e) => { e.stopPropagation(); send({ t: "deleteLook", id: u.id }); }}>✕</i>
-          </button>
+          </SwipeCell>
         ))}
         {LOOKS.map((look) => (
-          <button key={look.name} className={`look ${applied === look.name ? "on" : ""}`} onClick={() => apply(look)} disabled={!sel.length}>
+          <SwipeCell key={look.name} className={`look ${applied === look.name ? "on" : ""} ${!sel.length ? "disabled" : ""}`} onTap={() => sel.length && apply(look)}
+            actions={[
+              { label: "Apply", kind: "go", run: () => sel.length && apply(look) },
+              { label: "存成我的", kind: "store", run: () => { apply(look); send({ t: "storeLook", name: look.name }); } },
+            ]}>
             <svg viewBox="-1.2 -1.2 2.4 2.4"><ShapePath o={{ id: 0, kind: look.icon, x: 0, y: 0, sx: 0.85, sy: 0.85, rot: 0, color: look.color }} /></svg>
             <span>{look.name}</span>
-          </button>
+          </SwipeCell>
         ))}
       </div>
       {naming && <NameDialog title="存成我的 Look" initial={`Look ${s.userLooks.length + 1}`} onDone={(n) => { setNaming(false); if (n) send({ t: "storeLook", name: n }); }} />}

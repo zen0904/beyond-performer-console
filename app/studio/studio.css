@@ -654,3 +654,11 @@ button.st.out.on{box-shadow:none}
 .swipe-item.store.on{background:var(--amber,#f0b020);color:#000}
 .swipe-item.danger.on{background:var(--red,#e02828);color:#fff}
 .swipe-item.go.on{background:var(--run,#4cd04c);color:#000}
+.swipe-backdrop{position:fixed;inset:0;z-index:59}
+.swipe-menu.click{pointer-events:auto}
+.swipe-menu.click .swipe-item{cursor:pointer}
+.swipe-menu.click .swipe-item:hover{background:#333}
+.swipe-menu.click .swipe-item.store:hover{background:var(--amber,#f0b020);color:#000}
+.swipe-menu.click .swipe-item.danger:hover{background:var(--red,#e02828);color:#fff}
+.swipe-menu.click .swipe-item.go:hover{background:var(--run,#4cd04c);color:#000}
+.look.disabled{opacity:.4}
