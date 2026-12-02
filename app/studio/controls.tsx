@@ -42,20 +42,30 @@ export function CapBadge({ cap }: { cap?: Capability }) {
   return <span className={`cap cap-${cap}`} title="Backend capability">{t}</span>;
 }
 
-export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hue }: {
-  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string; hue?: boolean;
+export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hue, reset }: {
+  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string; hue?: boolean; reset?: number;
 }) {
   const { shown, touching, handlers } = useRelativeDrag(value, min, max, onChange, "y", 220);
   const pct = ((shown - min) / (max - min)) * 100;
   // Hue fader: the whole track is the colour spectrum and the cap is the colour it sits on.
   const hueDeg = (shown - min) / (max - min) * 360;
   const capColor = hue ? `hsl(${hueDeg},100%,50%)` : undefined;
+  // Double-tap (touch) or double-click (mouse) springs back to the default position.
+  const toDefault = () => onChange(reset ?? min);
+  const lastTap = useRef(0);
+  const onTapCheck = (e: React.PointerEvent) => {
+    if (e.pointerType === "mouse") return;
+    const now = performance.now();
+    if (now - lastTap.current < 320) { lastTap.current = 0; toDefault(); } else lastTap.current = now;
+  };
   return (
     <div className={`sfader ${touching ? "touching" : ""} ${hue ? "hue" : ""}`}>
       {hue
         ? <div className="sfader-swatch" style={{ background: capColor }} />
         : <div className="sfader-val">{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>}
-      <div className="sfader-track" {...handlers} onDoubleClick={() => onChange(max)}>
+      <div className="sfader-track" {...handlers}
+        onPointerDown={(e) => { onTapCheck(e); handlers.onPointerDown(e); }}
+        onDoubleClick={toDefault}>
         {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />}
         <div className="sfader-cap" style={hue
           ? { bottom: `calc(${pct}% - ${pct * 0.26}px)`, color: capColor }
