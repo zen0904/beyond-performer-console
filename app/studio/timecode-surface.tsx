@@ -80,8 +80,8 @@ export function TimecodeSurface() {
         <span className={`lv-dot ${s.connected ? "ok" : "bad"}`} />
         <span className="lv-ws">{s.workspace.name}</span>
         <span className="lv-spacer" />
-        <a className="lv-studio" href="./live">現場控台</a>
-        <a className="lv-studio" href="./studio?layout=touch">Studio</a>
+        <a className="lv-studio" href="./live.html">現場控台</a>
+        <a className="lv-studio" href="./studio.html?layout=touch">Studio</a>
       </header>
 
       <section className="tc-head">

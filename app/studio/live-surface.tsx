@@ -144,12 +144,12 @@ export function LiveSurface() {
           </select>
         </div>
         <span className="lv-bpm"><b>{s.master.bpm.toFixed(1)}</b> BPM</span>
-        <a className="lv-studio" href="./timecode">時間碼</a>
-        <a className="lv-studio" href="./studio?layout=touch">Studio</a>
+        <a className="lv-studio" href="./timecode.html">時間碼</a>
+        <a className="lv-studio" href="./studio.html?layout=touch">Studio</a>
       </header>
 
       <main className="lv-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
-        {cues.map((c) => <Pad key={c.slot} c={c} flash={flash} send={send} onEdit={() => { window.location.href = "./studio?layout=touch"; }} />)}
+        {cues.map((c) => <Pad key={c.slot} c={c} flash={flash} send={send} onEdit={() => { window.location.href = "./studio.html?layout=touch"; }} />)}
       </main>
 
       <aside className="lv-right">
