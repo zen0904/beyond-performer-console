@@ -42,11 +42,14 @@ export function CapBadge({ cap }: { cap?: Capability }) {
   return <span className={`cap cap-${cap}`} title="Backend capability">{t}</span>;
 }
 
-export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hue, reset }: {
-  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string; hue?: boolean; reset?: number;
+export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hue, reset, baseHue = 210 }: {
+  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string; hue?: boolean; reset?: number; baseHue?: number;
 }) {
   const { shown, touching, handlers } = useRelativeDrag(value, min, max, onChange, "y", 220);
   const pct = ((shown - min) / (max - min)) * 100;
+  // A-console fill: a base colour that washes toward white the higher it is pushed.
+  const k = pct / 100;
+  const fillColor = color ?? `hsl(${baseHue}, ${Math.round(72 - k * 58)}%, ${Math.round(48 + k * 48)}%)`;
   // Hue fader: the whole track is the colour spectrum and the cap is the colour it sits on.
   const hueDeg = (shown - min) / (max - min) * 360;
   const capColor = hue ? `hsl(${hueDeg},100%,50%)` : undefined;
@@ -66,7 +69,7 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hu
       <div className="sfader-track" {...handlers}
         onPointerDown={(e) => { onTapCheck(e); handlers.onPointerDown(e); }}
         onDoubleClick={toDefault}>
-        {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color ?? `hsl(0,0%,${Math.round(34 + (pct / 100) * 48)}%)` }} />}
+        {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: fillColor }} />}
         <div className="sfader-cap" style={hue
           ? { bottom: `calc(${pct}% - ${pct * 0.26}px)`, color: capColor }
           : { bottom: `calc(${pct}% - ${pct * 0.26}px)`, background: color }} />

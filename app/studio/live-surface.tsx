@@ -115,13 +115,13 @@ export function LiveSurface() {
   const layers = [...new Set(s.quickfx.map((q) => q.layer))];
   const out = s.safety.outputEnabled;
 
-  const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?, boolean?, number?][] = [
-    ["brightness", "總亮度", 0, 1, undefined, false, 1],
-    ["speed", "速度", 0, 4, (v) => `${Math.round(s.master.bpm * v)} BPM`, false, 1],
-    ["size", "大小", 0, 2, undefined, false, 1],
-    ["animation", "動畫", 0, 2, undefined, false, 1],
+  const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?, boolean?, number?, number?][] = [
+    ["brightness", "總亮度", 0, 1, undefined, false, 1, 45],
+    ["speed", "速度", 0, 4, (v) => `${Math.round(s.master.bpm * v)} BPM`, false, 1, 210],
+    ["size", "大小", 0, 2, undefined, false, 1, 140],
+    ["animation", "動畫", 0, 2, undefined, false, 1, 275],
     ["hue", "顏色", 0, 360, undefined, true],
-    ["rotation", "旋轉", -180, 180, (v) => `${Math.round(v)}°`, false, 0],
+    ["rotation", "旋轉", -180, 180, (v) => `${Math.round(v)}°`, false, 0, 190],
   ];
   const fx16 = s.quickfx.filter((q) => q.layer === fxLayer).slice(0, 16);
 
@@ -162,9 +162,9 @@ export function LiveSurface() {
       </aside>
 
       <section className="lv-faders">
-        {FADERS.map(([k, label, min, max, fmt, hue, reset]) => (
+        {FADERS.map(([k, label, min, max, fmt, hue, reset, baseHue]) => (
           <div className="lv-fader" key={k}>
-            <Fader label={label} value={s.master[k]} min={min} max={max} fmt={fmt} hue={hue} reset={reset}
+            <Fader label={label} value={s.master[k]} min={min} max={max} fmt={fmt} hue={hue} reset={reset} baseHue={baseHue}
               onChange={(v) => send({ t: "setLiveControl", key: k, value: v })} />
           </div>
         ))}
