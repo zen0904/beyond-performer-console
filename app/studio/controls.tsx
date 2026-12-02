@@ -66,7 +66,7 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hu
       <div className="sfader-track" {...handlers}
         onPointerDown={(e) => { onTapCheck(e); handlers.onPointerDown(e); }}
         onDoubleClick={toDefault}>
-        {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />}
+        {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color ?? `hsl(0,0%,${Math.round(34 + (pct / 100) * 48)}%)` }} />}
         <div className="sfader-cap" style={hue
           ? { bottom: `calc(${pct}% - ${pct * 0.26}px)`, color: capColor }
           : { bottom: `calc(${pct}% - ${pct * 0.26}px)`, background: color }} />

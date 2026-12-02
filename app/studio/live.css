@@ -165,13 +165,13 @@
 .lv-faders .sfader{background:linear-gradient(#2a2a2d,#202023);border:1px solid #333;border-radius:10px;padding:10px 6px 14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
 .lv-faders .sfader-val{font:600 .95em ui-monospace,"SF Mono",Consolas,monospace;color:#e8e8ea}
 .lv-faders .sfader-track{position:relative;width:calc(26px*var(--u));border:1px solid #000;border-radius:3px;
-  background:linear-gradient(to top,#050505,#fafafa);box-shadow:inset 0 0 0 1px rgba(0,0,0,.6);overflow:visible}
+  background:#17171a;box-shadow:inset 0 0 0 1px rgba(0,0,0,.6),inset 0 1px 3px rgba(0,0,0,.6);overflow:visible}
 /* side tick scale */
 .lv-faders .sfader-track::before{content:"";position:absolute;left:calc(100% + 7px);top:4px;bottom:4px;width:7px;
   background:repeating-linear-gradient(transparent 0 calc(10% - 1px),#4a4a4e calc(10% - 1px) 10%);opacity:.7}
 .lv-faders .sfader-track::after{content:"";position:absolute;right:calc(100% + 7px);top:4px;bottom:4px;width:7px;
   background:repeating-linear-gradient(transparent 0 calc(10% - 1px),#4a4a4e calc(10% - 1px) 10%);opacity:.7}
-.lv-faders .sfader-fill{display:none}
+.lv-faders .sfader-fill{position:absolute;left:0;right:0;bottom:0;border-radius:2px}
 .lv-faders .sfader-cap{left:-5px;right:-5px;width:auto;height:calc(20px*var(--u));transform:none;
   border:1px solid #16181b;border-radius:4px;
   background:linear-gradient(#45494f 0%,#34373c 45%,#2a2c30 55%,#303338 100%);
