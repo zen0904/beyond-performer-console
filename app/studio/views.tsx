@@ -217,6 +217,53 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
   );
 }
 
+/* ───────────── MA3-style press-and-slide menu ───────────── */
+export type SwipeAction = { label: string; kind?: "danger" | "store" | "go"; run: () => void };
+export function SwipeCell({ className, style, actions, onTap, hold = 200, children }: {
+  className?: string; style?: React.CSSProperties; actions: SwipeAction[]; onTap?: () => void; hold?: number; children: React.ReactNode;
+}) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [hi, setHi] = useState(-1);
+  const start = useRef<{ x: number; y: number } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const opened = useRef(false);
+  const ITEM = 46;
+  const open = (x: number, y: number) => { opened.current = true; setMenu({ x, y }); setHi(0); };
+  const pick = (y: number) => { if (!menu) return; const i = Math.round((y - menu.y) / ITEM) + Math.floor(actions.length / 2); setHi(Math.max(-1, Math.min(actions.length - 1, i >= 0 && i < actions.length ? i : -1))); };
+  const down = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId);
+    start.current = { x: e.clientX, y: e.clientY }; opened.current = false;
+    timer.current = setTimeout(() => start.current && open(start.current.x, start.current.y), hold);
+  };
+  const move = (e: React.PointerEvent) => {
+    if (!start.current) return;
+    const dy = e.clientY - start.current.y, dx = e.clientX - start.current.x;
+    if (!opened.current && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { if (timer.current) clearTimeout(timer.current); open(start.current.x, start.current.y); }
+    if (opened.current) pick(e.clientY);
+  };
+  const end = (cancelled = false) => {
+    if (timer.current) clearTimeout(timer.current);
+    const wasOpen = opened.current, h = hi;
+    start.current = null; opened.current = false; setMenu(null); setHi(-1);
+    if (cancelled) return;
+    if (wasOpen) { if (h >= 0) actions[h].run(); } else onTap?.();
+  };
+  return (
+    <>
+      <button type="button" className={className} style={style}
+        onPointerDown={down} onPointerMove={move} onPointerUp={() => end()} onPointerCancel={() => end(true)}
+        onContextMenu={(e) => e.preventDefault()}>{children}</button>
+      {menu && (
+        <div className="swipe-menu" style={{ left: menu.x, top: menu.y - Math.floor(actions.length / 2) * ITEM }}>
+          {actions.map((a, i) => (
+            <div key={a.label} className={`swipe-item ${a.kind ?? ""} ${i === hi ? "on" : ""}`}>{a.label}</div>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 /* ───────────── Cue grid ───────────── */
 function Thumb({ kind, color }: { kind: ShapeKind; color: string }) {
   return <svg viewBox="-1.2 -1.2 2.4 2.4" className="thumb"><ShapePath o={{ id: 0, kind, x: 0, y: 0, sx: 0.8, sy: 0.8, rot: 0, color }} /></svg>;
@@ -309,10 +356,19 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
         {cues.map((c) => {
           const focused = s.focusedCue === cueKey(c);
           return (
-            <button key={c.slot} className={`cue ${c.name || c.nativeThumbnail ? "used" : "empty"} ${c.running ? "running" : ""} ${focused ? "focused" : ""} ${pick === c.slot ? "picked" : ""}`}
+            <SwipeCell key={c.slot} className={`cue ${c.name || c.nativeThumbnail ? "used" : "empty"} ${c.running ? "running" : ""} ${focused ? "focused" : ""} ${pick === c.slot ? "picked" : ""}`}
               style={{ "--cue": c.color || "#444" } as React.CSSProperties}
-              onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); down(c); }}
-              onPointerUp={() => up(c)} onPointerCancel={() => up(c)} onContextMenu={(e) => e.preventDefault()}>
+              onTap={() => { down(c); up(c); }}
+              actions={c.name || c.nativeThumbnail ? [
+                { label: c.running ? "Stop" : "Play", kind: "go", run: () => send({ t: c.running ? "stopCue" : "playCue", page, slot: c.slot, how: "restart" } as Command) },
+                { label: "Edit", run: () => { send({ t: "focusCue", page, slot: c.slot }); setEditing(c.slot); } },
+                { label: "Update", kind: "store", run: () => send({ t: "cueOp", op: "update", page, slot: c.slot }) },
+                { label: "Rename", run: () => setRename(c.slot) },
+                { label: "Copy →", run: () => { setMode("copy"); setPick(c.slot); } },
+                { label: "Delete", kind: "danger", run: () => send({ t: "cueOp", op: "delete", page, slot: c.slot }) },
+              ] : [
+                { label: "Store here", kind: "store", run: () => send({ t: "cueOp", op: "store", page, slot: c.slot }) },
+              ]}>
               <span className="cnum">{c.slot}</span>
               {c.nativeThumbnail ? <img className="thumb native-cue-thumb" src={c.nativeThumbnail}
                 alt={c.name || "BEYOND Cue " + c.slot} /> :
@@ -320,7 +376,7 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
                   ? <span className="muted" title="Native BEYOND CueType; image not loaded">Type {c.nativeCueType}</span>
                   : <Thumb kind={c.shape} color={c.color} />)}
               <span className="cname">{c.name}</span>
-            </button>
+            </SwipeCell>
           );
         })}
       </div>

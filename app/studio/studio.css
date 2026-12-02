@@ -647,3 +647,10 @@ button.st.out.on{box-shadow:none}
 .look-del{position:absolute;top:2px;right:4px;font-size:.8em;color:#f88;cursor:pointer;opacity:.6}
 .look-del:hover{opacity:1}
 .look{position:relative}
+/* MA3-style press-and-slide menu */
+.swipe-menu{position:fixed;z-index:60;transform:translate(-50%,0);min-width:140px;background:#1a1a1a;border:1px solid #777;box-shadow:0 8px 30px rgba(0,0,0,.7);pointer-events:none}
+.swipe-item{height:46px;display:flex;align-items:center;justify-content:center;font-weight:600;color:#ccc;border-bottom:1px solid #333}
+.swipe-item.on{background:var(--blue,#3a6fc8);color:#fff}
+.swipe-item.store.on{background:var(--amber,#f0b020);color:#000}
+.swipe-item.danger.on{background:var(--red,#e02828);color:#fff}
+.swipe-item.go.on{background:var(--run,#4cd04c);color:#000}
