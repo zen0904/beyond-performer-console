@@ -98,3 +98,29 @@
 .lpad-art{position:absolute;inset:0;width:100%;height:calc(100% - 1.9em);padding:12% 18% 4%;pointer-events:none}
 .lv-fxctl{flex:none;min-width:calc(72px*var(--u));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#1e1e1e;border:1px solid var(--line2) !important;font-size:.8em;color:var(--dim)}
 .lv-fxctl b{font-size:1.5em;color:var(--txt)}
+
+/* ===== flat-console layout (tablet lying on the desk, index fingers, multi-touch) ===== */
+.live-surface.console{
+  grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) calc(150px*var(--u)) calc(120px*var(--u));
+  grid-template-rows:auto minmax(0,1.25fr) minmax(0,1fr);
+  grid-template-areas:"top top top top" "grid grid grid right" "faders fx safety right";
+}
+.console .lv-right{grid-area:right}
+.console .lv-right .lv-btn.page{min-height:calc(70px*var(--u))}
+.console .lv-right .lv-btn.tap{min-height:calc(90px*var(--u))}
+.console .lv-top .lv-modes{display:flex;gap:4px;height:100%}
+.console .lv-top .lv-modes button,.console .lv-top .lv-modes select{min-width:calc(64px*var(--u));height:100%}
+.lv-faders{grid-area:faders;display:flex;gap:4px;min-height:0;min-width:0}
+.lv-faders .lv-fader{flex:1;min-width:0}
+.lv-faders .lv-fader .sfader-track{width:calc(40px*var(--u))}
+.console .lv-fx{grid-area:fx;display:flex;flex-direction:column;gap:4px;min-height:0;min-width:0}
+.lv-fx-head{display:flex;gap:4px;height:calc(40px*var(--u))}
+.lv-fx-head .lv-fxctl{flex:1;flex-direction:row;gap:8px;font-size:.85em}
+.lv-fx-head .lv-fxctl b{font-size:1.3em}
+.lv-fx-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(4,1fr);gap:4px;min-height:0}
+.lv-fx-grid .lv-fxchip{min-height:0;font-size:.9em}
+.lv-safety{grid-area:safety;display:flex;flex-direction:column;gap:4px;min-height:0;padding:4px;border:2px solid #5a1c1c;background:#2a2020}
+.lv-safety .lv-laser{flex:1;min-width:0;width:100%;height:auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.lv-safety .lv-laser small{font-size:.75em;font-weight:500;opacity:.8}
+.lv-safety .lv-btn{flex:1;min-height:0}
+.lv-safety .lv-btn.blackout{flex:1.4}

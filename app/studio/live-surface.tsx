@@ -84,10 +84,9 @@ function Pad({ c, flash, send, onEdit }: { c: Cue; flash: boolean; send: (c: Com
 export function LiveSurface() {
   const [s, send] = useStudio();
   useWakeLock();
-  const [density, setDensity] = useState<Density>("6x4");
+  const [density, setDensity] = useState<Density>("8x4");
   const [flash, setFlash] = useState(false);
   const [fxLayer, setFxLayer] = useState(1);
-  const [fxBank, setFxBank] = useState(0);
   const taps = useRef<number[]>([]);
 
   useEffect(() => {
@@ -113,12 +112,21 @@ export function LiveSurface() {
       if (bpm >= 40 && bpm <= 300) send({ t: "setBpm", bpm: Math.round(bpm * 10) / 10 });
     }
   };
-  const fx = s.quickfx.filter((q) => q.layer === fxLayer).slice(fxBank * 8, fxBank * 8 + 8);
   const layers = [...new Set(s.quickfx.map((q) => q.layer))];
   const out = s.safety.outputEnabled;
 
+  const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?][] = [
+    ["brightness", "總亮度", 0, 1],
+    ["speed", "速度", 0, 4, (v) => `${v.toFixed(2)}×`],
+    ["size", "大小", 0, 2],
+    ["animation", "動畫", 0, 2],
+    ["hue", "顏色", 0, 360, (v) => `${Math.round(v)}°`],
+    ["rotation", "旋轉", -180, 180, (v) => `${Math.round(v)}°`],
+  ];
+  const fx16 = s.quickfx.filter((q) => q.layer === fxLayer).slice(0, 16);
+
   return (
-    <div className="live-surface">
+    <div className="live-surface console">
       {!s.connected && <div className="live-offline">與 BEYOND 斷線 — 指令不會送出，檢查 Bridge／網路</div>}
 
       <header className="lv-top">
@@ -127,18 +135,17 @@ export function LiveSurface() {
         <span className="lv-proj">投影機 {online}/{s.projectors.length}</span>
         <span className="lv-run">{running.length ? `▶ ${running.length} 個播放中` : "無播放"}</span>
         <span className="lv-spacer" />
+        <div className="lv-modes">
+          <button type="button" className={!flash ? "on" : ""} onClick={() => setFlash(false)}>Toggle</button>
+          <button type="button" className={flash ? "on flash" : ""} onClick={() => setFlash(true)}>Flash</button>
+          <button type="button" className={s.cueMode === "single" ? "on" : ""} onClick={() => send({ t: "setCueMode", mode: s.cueMode === "single" ? "multi" : "single" })}>{s.cueMode === "single" ? "One Cue" : "Multi"}</button>
+          <select value={density} onChange={(e) => pickDensity(e.target.value as Density)} aria-label="格子密度">
+            {(Object.keys(DENSITY) as Density[]).map((d) => <option key={d} value={d}>{d.replace("x", "×")}</option>)}
+          </select>
+        </div>
         <span className="lv-bpm"><b>{s.master.bpm.toFixed(1)}</b> BPM</span>
         <a className="lv-studio" href="./studio?layout=touch">Studio</a>
-        {out
-          ? <button type="button" className="lv-laser on" onClick={() => send({ t: "setSafety", patch: { outputEnabled: false } })}>雷射輸出 ON · 點擊關閉</button>
-          : <HoldButton className="lv-laser" onFire={() => send({ t: "setSafety", patch: { outputEnabled: true } })}>按住開雷射輸出</HoldButton>}
       </header>
-
-      <aside className="lv-left">
-        <div className="lv-fader"><Fader label="總亮度" value={s.master.brightness} onChange={(v) => send({ t: "setLiveControl", key: "brightness", value: v })} /></div>
-        <button type="button" className={`lv-btn pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>{s.paused ? "暫停中" : "暫停"}</button>
-        <button type="button" className="lv-btn blackout" onClick={() => send({ t: "setSafety", patch: { blackout: true } })}>BLACKOUT</button>
-      </aside>
 
       <main className="lv-grid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)`, gridTemplateRows: `repeat(${rows}, 1fr)` }}>
         {cues.map((c) => <Pad key={c.slot} c={c} flash={flash} send={send} onEdit={() => { window.location.href = "./studio?layout=touch"; }} />)}
@@ -153,28 +160,41 @@ export function LiveSurface() {
         <button type="button" className="lv-btn stopall" onClick={() => send({ t: "stopAll" })}>全部停止</button>
       </aside>
 
-      <footer className="lv-bottom">
-        <div className="lv-modes">
-          <button type="button" className={!flash ? "on" : ""} onClick={() => setFlash(false)}>Toggle</button>
-          <button type="button" className={flash ? "on flash" : ""} onClick={() => setFlash(true)}>Flash</button>
-          <button type="button" className={s.cueMode === "single" ? "on" : ""} onClick={() => send({ t: "setCueMode", mode: s.cueMode === "single" ? "multi" : "single" })}>{s.cueMode === "single" ? "One Cue" : "Multi"}</button>
-          <select value={density} onChange={(e) => pickDensity(e.target.value as Density)} aria-label="格子密度">
-            {(Object.keys(DENSITY) as Density[]).map((d) => <option key={d} value={d}>{d.replace("x", "×")}</option>)}
-          </select>
-        </div>
-        <div className="lv-fx">
+      <section className="lv-faders">
+        {FADERS.map(([k, label, min, max, fmt]) => (
+          <div className="lv-fader" key={k}>
+            <Fader label={label} value={s.master[k]} min={min} max={max} fmt={fmt}
+              onChange={(v) => send({ t: "setLiveControl", key: k, value: v })} />
+          </div>
+        ))}
+      </section>
+
+      <section className="lv-fx">
+        <div className="lv-fx-head">
           <button type="button" className="lv-fxctl" onClick={() => { const i = layers.indexOf(fxLayer); setFxLayer(layers[(i + 1) % layers.length] ?? 1); }}>
-            Layer<b>{fxLayer}</b>
+            QuickFX Layer<b>{fxLayer}</b>
           </button>
-          <button type="button" className="lv-fxctl" onClick={() => setFxBank(fxBank ? 0 : 1)}>QuickFX<b>{fxBank ? "9–16" : "1–8"}</b></button>
-          {fx.map((q) => (
+          <button type="button" className="lv-fxctl" onClick={() => s.quickfx.filter((q) => q.layer === fxLayer && q.playing).forEach((q) => send({ t: "quickFx", layer: q.layer, slot: q.slot, on: false }))}>
+            本層全關
+          </button>
+        </div>
+        <div className="lv-fx-grid">
+          {fx16.map((q) => (
             <button type="button" key={q.slot} className={`lv-fxchip ${q.used ? "used" : "empty"} ${q.playing ? "on" : ""}`} disabled={!q.used}
               onClick={() => send({ t: "quickFx", layer: q.layer, slot: q.slot, on: !q.playing })}>
               {q.name || q.slot}
             </button>
           ))}
         </div>
-      </footer>
+      </section>
+
+      <section className="lv-safety">
+        {out
+          ? <button type="button" className="lv-laser on" onClick={() => send({ t: "setSafety", patch: { outputEnabled: false } })}>雷射輸出 ON<small>點一下關閉</small></button>
+          : <HoldButton className="lv-laser" onFire={() => send({ t: "setSafety", patch: { outputEnabled: true } })}>雷射輸出 OFF<small>按住開啟</small></HoldButton>}
+        <button type="button" className={`lv-btn pause ${s.paused ? "on" : ""}`} onClick={() => send({ t: "setPause", on: !s.paused })}>{s.paused ? "暫停中" : "暫停"}</button>
+        <button type="button" className="lv-btn blackout" onClick={() => send({ t: "setSafety", patch: { blackout: true } })}>BLACKOUT</button>
+      </section>
     </div>
   );
 }
