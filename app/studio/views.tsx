@@ -229,9 +229,11 @@ export function PresetPool({ s, send, columns = 6, slots = 24, fixedKind }: P & 
 
 /* ───────────── MA3-style press-and-slide menu ───────────── */
 export type SwipeAction = { label: string; kind?: "danger" | "store" | "go"; run: () => void };
-// MA3-style: on touch, press-and-hold then slide to an action and release.
-// On desktop, right-click (or press-hold) opens the same menu; click an item to run.
-export function SwipeCell({ className, style, actions, onTap, hold = 200, children }: {
+// MA3-style 9-cell directional menu. Hold, then slide toward one of 8 directions
+// (centre = cancel) and release. On desktop, right-click opens the same grid; click a cell.
+// Actions fill clockwise from top: T, TR, R, BR, B, BL, L, TL.
+const CELL_POS = ["t", "tr", "r", "br", "b", "bl", "l", "tl"];
+export function SwipeCell({ className, style, actions, onTap, hold = 180, children }: {
   className?: string; style?: React.CSSProperties; actions: SwipeAction[]; onTap?: () => void; hold?: number; children: React.ReactNode;
 }) {
   const [menu, setMenu] = useState<{ x: number; y: number; click: boolean } | null>(null);
@@ -239,10 +241,14 @@ export function SwipeCell({ className, style, actions, onTap, hold = 200, childr
   const start = useRef<{ x: number; y: number } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const opened = useRef(false);
-  const ITEM = 46;
-  const offset = Math.floor(actions.length / 2);
-  const open = (x: number, y: number, click = false) => { opened.current = true; setMenu({ x, y, click }); setHi(click ? -1 : 0); };
-  const pick = (y: number) => { setMenu((m) => { if (m) setHi(() => { const i = Math.round((y - m.y) / ITEM) + offset; return i >= 0 && i < actions.length ? i : -1; }); return m; }); };
+  const DEAD = 26;
+  const sectorAt = (dx: number, dy: number): number => {
+    if (Math.hypot(dx, dy) < DEAD) return -1;
+    let a = Math.atan2(dx, -dy); if (a < 0) a += Math.PI * 2;
+    const sec = Math.round(a / (Math.PI / 4)) % 8;
+    return sec < actions.length ? sec : -1;
+  };
+  const open = (x: number, y: number, click = false) => { opened.current = true; setMenu({ x, y, click }); setHi(-1); };
   const down = (e: React.PointerEvent) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -251,13 +257,13 @@ export function SwipeCell({ className, style, actions, onTap, hold = 200, childr
   };
   const move = (e: React.PointerEvent) => {
     if (!start.current || (menu && menu.click)) return;
-    const dy = e.clientY - start.current.y, dx = e.clientX - start.current.x;
-    if (!opened.current && Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) { if (timer.current) clearTimeout(timer.current); open(start.current.x, start.current.y); }
-    if (opened.current) pick(e.clientY);
+    const dx = e.clientX - start.current.x, dy = e.clientY - start.current.y;
+    if (!opened.current && Math.hypot(dx, dy) > 16) { if (timer.current) clearTimeout(timer.current); open(start.current.x, start.current.y); }
+    if (opened.current) setHi(sectorAt(dx, dy));
   };
   const end = (cancelled = false) => {
     if (timer.current) clearTimeout(timer.current);
-    if (menu && menu.click) { start.current = null; return; } // keep click-menu open
+    if (menu && menu.click) { start.current = null; return; }
     const wasOpen = opened.current, h = hi;
     start.current = null; opened.current = false; setMenu(null); setHi(-1);
     if (cancelled) return;
@@ -271,11 +277,12 @@ export function SwipeCell({ className, style, actions, onTap, hold = 200, childr
         onContextMenu={(e) => { e.preventDefault(); if (timer.current) clearTimeout(timer.current); open(e.clientX, e.clientY, true); }}>{children}</button>
       {menu && (<>
         {menu.click && <div className="swipe-backdrop" onPointerDown={close} onContextMenu={(e) => { e.preventDefault(); close(); }} />}
-        <div className={`swipe-menu ${menu.click ? "click" : ""}`} style={{ left: menu.x, top: menu.y - offset * ITEM }}>
+        <div className={`swipe9 ${menu.click ? "click" : ""}`} style={{ left: menu.x, top: menu.y }}>
           {actions.map((a, i) => (
-            <div key={a.label} className={`swipe-item ${a.kind ?? ""} ${i === hi ? "on" : ""}`}
+            <div key={a.label} className={`sw9 pos-${CELL_POS[i]} ${a.kind ?? ""} ${i === hi ? "on" : ""}`}
               onPointerDown={menu.click ? (e) => { e.stopPropagation(); a.run(); close(); } : undefined}>{a.label}</div>
           ))}
+          <div className={`sw9 center ${hi === -1 ? "on" : ""}`}>✕</div>
         </div>
       </>)}
     </>
