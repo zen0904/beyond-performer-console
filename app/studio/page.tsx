@@ -120,6 +120,8 @@ export default function Studio() {
             </button>}
           </div>
           <StageView s={s} send={send} compact={!desk} />
+          {/* MA3-style persistent encoder bar: always under the stage, no need to switch step */}
+          <AttributeBar {...P} />
         </section>
         <section className="flow-tools">
           <div className="flow-step-tabs">

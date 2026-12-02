@@ -665,3 +665,7 @@ button.st.out.on{box-shadow:none}
 .pos-tl{grid-area:1/1}.pos-t{grid-area:1/2}.pos-tr{grid-area:1/3}
 .pos-l{grid-area:2/1}.center{grid-area:2/2}.pos-r{grid-area:2/3}
 .pos-bl{grid-area:3/1}.pos-b{grid-area:3/2}.pos-br{grid-area:3/3}
+/* persistent encoder bar under the stage */
+.flow-stage>.attrbar{flex:none;max-height:calc(190px*var(--u));overflow:auto;border-top:2px solid var(--blue,#3a6fc8)}
+.flow-stage>.attrbar .encoders{grid-template-columns:repeat(auto-fill,minmax(calc(150px*var(--u)),1fr))}
+.studio.touch .flow-stage>.attrbar{max-height:calc(210px*var(--u))}
