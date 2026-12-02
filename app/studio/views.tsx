@@ -837,6 +837,72 @@ function FxFrameCanvas({ points }: { points: { x: number; y: number; color: numb
     aria-label="Rust generated laser scan frame preview" />;
 }
 
+type Look = {
+  name: string;
+  icon: ShapeKind;
+  color: string;
+  shapes: Omit<ShapeObj, "id">[];
+  fx: Omit<FxNode, "id">[];
+  fan?: { attr: "phase" | "offset" | "rotation"; span: number };
+};
+const FX = (type: string, category: FxCategory, o: Partial<FxNode> = {}): Omit<FxNode, "id"> =>
+  ({ type, category, enabled: true, amount: 0.5, speed: 0.5, phase: 0, offset: 0, direction: 1, repeat: 1, beatSync: true, ...o });
+const SH = (kind: ShapeKind, color: string, o: Partial<ShapeObj> = {}): Omit<ShapeObj, "id"> =>
+  ({ kind, color, x: 0, y: 0, sx: 0.6, sy: 0.6, rot: 0, ...o });
+// One-tap complete looks: shape + FX chain + how the look fans across the selection.
+const LOOKS: Look[] = [
+  { name: "Beam Fan", icon: "line", color: "#3b8cff", shapes: [SH("line", "#3b8cff", { sy: 0.02 })], fx: [FX("Rotate", "geometry", { amount: 0.25, speed: 0 })], fan: { attr: "rotation", span: 160 } },
+  { name: "Wave Sheet", icon: "wave", color: "#2fd2e0", shapes: [SH("wave", "#2fd2e0", { sx: 0.9 })], fx: [FX("Wave", "animation", { amount: 0.4, speed: 0.4 })], fan: { attr: "phase", span: 360 } },
+  { name: "Tunnel", icon: "circle", color: "#a35bff", shapes: [SH("circle", "#a35bff")], fx: [FX("Clone", "clone", { repeat: 6, amount: 0.6 }), FX("Rotate", "geometry", { speed: 0.4 })] },
+  { name: "Star Spin", icon: "star", color: "#f4e04d", shapes: [SH("star", "#f4e04d")], fx: [FX("Rotate", "geometry", { speed: 0.6 })], fan: { attr: "rotation", span: 72 } },
+  { name: "Rainbow Fan", icon: "line", color: "#ff4fd8", shapes: [SH("line", "#ffffff", { sy: 0.02 })], fx: [FX("Rainbow", "color", { speed: 0.3 }), FX("Rotate", "geometry", { amount: 0.2, speed: 0 })], fan: { attr: "rotation", span: 160 } },
+  { name: "Spiral", icon: "spiral", color: "#3ddc6a", shapes: [SH("spiral", "#3ddc6a")], fx: [FX("Rotate", "geometry", { speed: 0.7 })] },
+  { name: "Liquid Sky", icon: "wave", color: "#2fd2e0", shapes: [SH("wave", "#2fd2e0", { sx: 1, sy: 0.5 })], fx: [FX("Wave", "animation", { amount: 0.6, speed: 0.25 }), FX("Color Cycle", "color", { speed: 0.15 })], fan: { attr: "phase", span: 180 } },
+  { name: "Strobe Dots", icon: "point", color: "#ffffff", shapes: [SH("point", "#ffffff")], fx: [FX("Clone", "clone", { repeat: 8 }), FX("Strobe", "animation", { speed: 0.9 })], fan: { attr: "offset", span: 1 } },
+  { name: "Cross Beams", icon: "line", color: "#ff3b3b", shapes: [SH("line", "#ff3b3b", { sy: 0.02 })], fx: [FX("Rotate", "geometry", { amount: 0.5, speed: 0 })], fan: { attr: "rotation", span: 90 } },
+  { name: "Comet", icon: "arc", color: "#ffb020", shapes: [SH("arc", "#ffb020")], fx: [FX("Rotate", "geometry", { speed: 0.5 }), FX("Fade", "color", { speed: 0.4 })] },
+];
+
+export function LooksPalette({ s, send }: P) {
+  const sel = s.lasers.filter((l) => s.selection.includes(l.id));
+  const ordered = [...sel].sort((a, b) => a.stage.x - b.stage.x);
+  const [applied, setApplied] = useState<string | null>(null);
+  const apply = (look: Look) => {
+    let sid = 0, fid = 0;
+    send({ t: "setShapes", shapes: look.shapes.map((sh) => ({ ...sh, id: ++sid })) });
+    send({ t: "setEffect", fx: look.fx.map((f) => ({ ...f, id: ++fid })) });
+    if (look.fan && ordered.length > 1) {
+      const max = look.fan.attr === "rotation" ? 1 : look.fan.attr === "phase" ? 360 : 1;
+      ordered.forEach((l, i) => {
+        const t = i / (ordered.length - 1);
+        const attr = look.fan!.attr === "rotation" ? "rotation" : look.fan!.attr;
+        send({ t: "setAttr", ids: [l.id], attr, value: t * look.fan!.span * (look.fan!.attr === "rotation" ? 1 : max / (look.fan!.attr === "phase" ? 360 : 1)) - (look.fan!.attr === "rotation" ? look.fan!.span / 2 : 0) });
+      });
+    }
+    setApplied(look.name);
+  };
+  return (
+    <div className="looks">
+      <div className="looks-grid">
+        {LOOKS.map((look) => (
+          <button key={look.name} className={`look ${applied === look.name ? "on" : ""}`} onClick={() => apply(look)} disabled={!sel.length}>
+            <svg viewBox="-1.2 -1.2 2.4 2.4"><ShapePath o={{ id: 0, kind: look.icon, x: 0, y: 0, sx: 0.85, sy: 0.85, rot: 0, color: look.color }} /></svg>
+            <span>{look.name}</span>
+          </button>
+        ))}
+      </div>
+      <div className="looks-foot">
+        {!sel.length ? <span className="muted">先選雷射，再點一個 Look 就直接出效果</span>
+          : applied ? <>
+              <span className="muted">已套用 <b>{applied}</b> 到 {sel.length} 台 · 可到 05 Cue 存起來</span>
+              <Btn kind="go" onClick={() => send({ t: "cueOp", op: "store", page: s.workspace.page, slot: (s.cues.find((c) => c.page === s.workspace.page && !c.name)?.slot ?? 1) })}>存成下一個空 Cue</Btn>
+            </>
+          : <span className="muted">{sel.length} 台已選 · 點一個 Look</span>}
+      </div>
+    </div>
+  );
+}
+
 export function FxEditor({ s, send, be }: P) {
   const sendRef = useRef(send);
   sendRef.current = send;

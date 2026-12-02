@@ -6,7 +6,7 @@ import { StageView } from "./stage";
 import { CommandLine } from "./cmdline";
 import {
   AttributeBar, CueGrid, FilePage, FxEditor, LivePage, PresetPool, ProjectorPage, QuickFxPool,
-  SafetyPage, SelectionBar, ShapeEditor, StatusBar, TimelinePage, ZonePage,
+  SafetyPage, SelectionBar, ShapeEditor, StatusBar, TimelinePage, ZonePage, LooksPalette,
 } from "./views";
 
 const PAGES = [
@@ -25,7 +25,7 @@ export default function Studio() {
   const [s, send, be] = useStudio();
   const [page, setPage] = useState<Page>("program");
   const [flowStep, setFlowStep] = useState<FlowStep>("position");
-  const [effectMode, setEffectMode] = useState<"quick" | "source" | "design">("quick");
+  const [effectMode, setEffectMode] = useState<"looks" | "quick" | "source" | "design">("looks");
   const [layout, setLayout] = useState<"touch" | "desk">("touch");
 
   useEffect(() => {
@@ -131,11 +131,13 @@ export default function Studio() {
             {flowStep === "position" && <PresetPool {...P} fixedKind="position" columns={4} slots={16} />}
             {flowStep === "effect" && <>
               <div className="flow-fx-modes">
+                <button className={effectMode === "looks" ? "on" : ""} onClick={() => setEffectMode("looks")}>一鍵 Looks</button>
                 <button className={effectMode === "quick" ? "on" : ""} onClick={() => setEffectMode("quick")}>QuickFX</button>
                 <button className={effectMode === "source" ? "on" : ""} onClick={() => setEffectMode("source")}>Point / Line</button>
                 <button className={effectMode === "design" ? "on" : ""} onClick={() => setEffectMode("design")}>Build FX</button>
               </div>
-              {effectMode === "quick" ? <QuickFxPool {...P} />
+              {effectMode === "looks" ? <LooksPalette {...P} />
+                : effectMode === "quick" ? <QuickFxPool {...P} />
                 : effectMode === "source" ? <ShapeEditor {...P} /> : <FxEditor {...P} />}
             </>}
             {flowStep === "adjust" && <AttributeBar {...P} />}
