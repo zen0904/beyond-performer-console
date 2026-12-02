@@ -11,11 +11,6 @@ import { Fader } from "./controls";
 import { ShapePath, SwipeCell } from "./views";
 
 type Density = "6x4" | "8x4" | "8x5";
-const hueName = (d: number) => {
-  const h = ((d % 360) + 360) % 360;
-  const names: [number, string][] = [[15,"紅"],[45,"橙"],[70,"黃"],[150,"綠"],[195,"青"],[255,"藍"],[290,"紫"],[330,"洋紅"],[360,"紅"]];
-  return names.find(([max]) => h < max)![1];
-};
 const DENSITY: Record<Density, [number, number]> = { "6x4": [6, 4], "8x4": [8, 4], "8x5": [8, 5] };
 
 function useWakeLock() {
@@ -125,7 +120,7 @@ export function LiveSurface() {
     ["speed", "速度", 0, 4, (v) => `${v.toFixed(2)}×`],
     ["size", "大小", 0, 2],
     ["animation", "動畫", 0, 2],
-    ["hue", "顏色", 0, 360, (v) => hueName(v), true],
+    ["hue", "顏色", 0, 360, undefined, true],
     ["rotation", "旋轉", -180, 180, (v) => `${Math.round(v)}°`],
   ];
   const fx16 = s.quickfx.filter((q) => q.layer === fxLayer).slice(0, 16);

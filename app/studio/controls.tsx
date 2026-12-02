@@ -52,7 +52,9 @@ export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hu
   const capColor = hue ? `hsl(${hueDeg},100%,50%)` : undefined;
   return (
     <div className={`sfader ${touching ? "touching" : ""} ${hue ? "hue" : ""}`}>
-      <div className="sfader-val" style={hue ? { color: capColor } : undefined}>{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>
+      {hue
+        ? <div className="sfader-swatch" style={{ background: capColor }} />
+        : <div className="sfader-val">{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>}
       <div className="sfader-track" {...handlers} onDoubleClick={() => onChange(max)}>
         {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />}
         <div className="sfader-cap" style={hue
