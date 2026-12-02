@@ -171,6 +171,7 @@ export type Safety = {
 export type Master = {
   brightness: number; size: number; posX: number; posY: number;
   rotation: number; hue: number; animation: number; speed: number;
+  bpm: number;
 };
 
 export type QuickFx = { layer: number; slot: number; name: string; used: boolean; playing: boolean };
@@ -383,7 +384,7 @@ export function initialState(): StudioState {
       masks: [{ id: 1, name: "Truss", enabled: true, rect: [-1, 0.75, 1, 1] }, { id: 2, name: "DJ Booth", enabled: true, rect: [-0.2, -1, 0.2, -0.7] }],
       safeArea: [-0.95, -0.6, 0.95, 0.95],
     },
-    master: { brightness: 0.8, size: 1, posX: 0, posY: 0, rotation: 0, hue: 0, animation: 1, speed: 1 },
+    master: { brightness: 0.8, size: 1, posX: 0, posY: 0, rotation: 0, hue: 0, animation: 1, speed: 1, bpm: 120 },
     quickfx: Array.from({ length: 4 * 16 }, (_, i) => ({
       layer: Math.floor(i / 16) + 1, slot: (i % 16) + 1,
       name: i % 16 < 10 ? ["Strobe", "Rainbow", "Wave", "Zoom", "Rotate", "Mirror", "Fade", "Clone", "Jitter", "Bounce"][i % 16] : "",

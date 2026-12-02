@@ -23,7 +23,7 @@ const CAPS_LIVE: Record<Feature, Capability> = {
   bam: "writeOnly",
   safety: "writeOnly",
 };
-const NO_DIRTY = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame", "previewFxFrame", "queryNativeFxNames"]);
+const NO_DIRTY = new Set(["setBpm", "resyncBeat", "selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "previewNativeCueFrame", "previewFxFrame", "queryNativeFxNames"]);
 
 function blankStudio(countP = 1, countZ = 1): StudioState {
   const s = initialState();
@@ -1336,6 +1336,13 @@ export class LiveBackend implements Backend {
         return;
       }
       case "setPause": await c("setPause", cmd.on); break;
+      case "setBpm": {
+        const bpm = Math.max(1, Math.min(600, cmd.bpm));
+        await c("setBpm", bpm);
+        this.apply({ t: "setBpm", bpm });
+        return;
+      }
+      case "resyncBeat": await c("resyncBeat", true); return;
       case "setLiveControl": await c("setLiveControl", { key: cmd.key, value: cmd.value }); break;
       case "quickFx": await c("quickFx", { layer: cmd.layer, slot: cmd.slot, on: cmd.on }); break;
       case "setTimeline": {

@@ -66,6 +66,8 @@ export type Command =
   | { t: "setSafety"; patch: Partial<StudioState["safety"]> }
   | { t: "setLiveControl"; key: keyof Master; value: number }
   | { t: "setPause"; on: boolean }
+  | { t: "setBpm"; bpm: number }
+  | { t: "resyncBeat" }
   | { t: "quickFx"; layer: number; slot: number; on: boolean }
   | { t: "setTimeline"; patch: Partial<Timeline> }
   | { t: "setTimecode"; patch: Partial<Timecode> }
@@ -331,6 +333,8 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
     }
     case "setLiveControl": return { ...s, master: { ...s.master, [c.key]: c.value } };
     case "setPause": return { ...s, paused: c.on };
+    case "setBpm": return { ...s, master: { ...s.master, bpm: clamp(c.bpm, 1, 600) } };
+    case "resyncBeat": return s;
     case "quickFx": return { ...s, quickfx: s.quickfx.map((q) => (q.layer === c.layer && q.slot === c.slot && q.used ? { ...q, playing: c.on } : q)) };
     case "setTimeline": return { ...s, timeline: { ...s.timeline, ...c.patch } };
     case "setTimecode": return { ...s, timecode: { ...s.timecode, ...c.patch } };
@@ -347,7 +351,7 @@ function reduceRaw(s: StudioState, c: Command): StudioState {
   }
 }
 
-const DIRTY_FREE = new Set(["selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "saveNativeWorkspace", "openWorkspace", "openNativeWorkspace"]);
+const DIRTY_FREE = new Set(["setBpm", "resyncBeat", "selectLasers", "focusCue", "playCue", "stopCue", "stopAll", "quickFx", "setPause", "setPage", "saveWorkspace", "saveNativeWorkspace", "openWorkspace", "openNativeWorkspace"]);
 
 const UNDOABLE = (c: Command) => !DIRTY_FREE.has(c.t) && !["setTimeline", "setTimecode", "clear", "clearAll"].includes(c.t)
   || c.t === "selectLasers";

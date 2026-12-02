@@ -7,7 +7,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "BEYOND Performer",
     short_name: "BEYOND",
-    start_url: `${basePath}/studio.html?layout=touch`,
+    start_url: `${basePath}/live.html`,
     scope: `${basePath}/`,
     display: "standalone",
     background_color: "#0b0d0b",
