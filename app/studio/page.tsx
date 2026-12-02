@@ -15,10 +15,9 @@ const PAGES = [
   ["timeline", "Timeline", "F9"], ["safety", "Safety", "F10"], ["file", "File", "F11"],
 ] as const;
 type Page = (typeof PAGES)[number][0];
-type FlowStep = "position" | "effect" | "adjust" | "cue";
+type FlowStep = "position" | "effect" | "cue";
 const FLOW_STEPS: [FlowStep, string][] = [
-  ["position", "02 Position"], ["effect", "03 Effect"],
-  ["adjust", "04 Control"], ["cue", "05 Cue"],
+  ["position", "位置"], ["effect", "效果"], ["cue", "Cue"],
 ];
 
 export default function Studio() {
@@ -67,14 +66,11 @@ export default function Studio() {
       setEffectMode("source");
     } else if (flowStep === "effect") {
       if (effectMode === "source") setEffectMode("design");
-      else setFlowStep("adjust");
-    } else if (flowStep === "adjust") {
-      setFlowStep("cue");
+      else setFlowStep("cue");
     }
   };
   const previousFlow = () => {
-    if (flowStep === "cue") setFlowStep("adjust");
-    else if (flowStep === "adjust") setFlowStep("effect");
+    if (flowStep === "cue") setFlowStep("effect");
     else if (flowStep === "effect") {
       if (effectMode === "design") setEffectMode("source");
       else setFlowStep("position");
@@ -82,7 +78,6 @@ export default function Studio() {
   };
   const nextLabel = flowStep === "position" ? "下一步：建立 Point / Line"
     : flowStep === "effect" && effectMode === "source" ? "下一步：加入動畫／顏色 FX"
-    : flowStep === "effect" ? "下一步：調整控制參數"
     : "下一步：選擇 Cue";
   let main: React.ReactNode;
   switch (page) {
@@ -142,7 +137,6 @@ export default function Studio() {
                 : effectMode === "quick" ? <QuickFxPool {...P} />
                 : effectMode === "source" ? <ShapeEditor {...P} /> : <FxEditor {...P} />}
             </>}
-            {flowStep === "adjust" && <AttributeBar {...P} />}
             {flowStep === "cue" && <CueGrid {...P} cols={desk ? 8 : 6} rows={5} />}
           </div>
           <div className="flow-next">
@@ -153,8 +147,6 @@ export default function Studio() {
                 : effectMode === "source"
                 ? "先建立 Point、Line、圖形，再進入 FX 編輯；兩個編輯器使用同一份 Studio 資料。"
                 : "Rust FX 透過 BEYOND SDK 預覽；要寫進既有原生 Cue，請到下一步選擇原生 Frame Update。")
-              : flowStep === "adjust"
-                ? "調整已選雷射／群組的即時參數；選取不會因為切換步驟而消失。"
               : be.name === "Windows / BEYOND native"
                 ? "原生 Cue 需要明確選擇 Frame／動畫 Update；Studio Store 不會寫入原廠。"
                 : "選擇 Cue 再播放、編輯或儲存。"}
