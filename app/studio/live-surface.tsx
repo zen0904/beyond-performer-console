@@ -117,7 +117,7 @@ export function LiveSurface() {
 
   const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?, boolean?][] = [
     ["brightness", "總亮度", 0, 1],
-    ["speed", "速度", 0, 4, (v) => `${v.toFixed(2)}×`],
+    ["speed", "速度", 0, 4, (v) => `${Math.round(s.master.bpm * v)} BPM`],
     ["size", "大小", 0, 2],
     ["animation", "動畫", 0, 2],
     ["hue", "顏色", 0, 360, undefined, true],

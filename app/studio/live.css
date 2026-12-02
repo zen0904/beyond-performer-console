@@ -162,7 +162,7 @@
 .tc-fx-grid .lv-fxchip{min-height:0}
 
 /* ===== graphite channel faders ===== */
-.lv-faders .sfader{background:linear-gradient(#2a2a2d,#202023);border:1px solid #333;border-radius:10px;padding:10px 6px 10px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
+.lv-faders .sfader{background:linear-gradient(#2a2a2d,#202023);border:1px solid #333;border-radius:10px;padding:10px 6px 14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.04)}
 .lv-faders .sfader-val{font:600 .95em ui-monospace,"SF Mono",Consolas,monospace;color:#e8e8ea}
 .lv-faders .sfader-track{position:relative;width:calc(8px*var(--u));border:none;border-radius:999px;
   background:#131315;box-shadow:inset 0 0 0 1px rgba(0,0,0,.8),inset 0 2px 4px rgba(0,0,0,.7);overflow:visible}
@@ -180,7 +180,7 @@
 .lv-faders .sfader-cap::after{content:"";position:absolute;left:5px;right:5px;top:50%;height:2px;transform:translateY(-50%);
   background:var(--blue-line);border-radius:2px;box-shadow:0 0 6px var(--blue-line)}
 .lv-faders .sfader.touching .sfader-cap{box-shadow:0 2px 8px rgba(0,0,0,.6),0 0 0 2px var(--blue-line),inset 0 1px 0 rgba(255,255,255,.2)}
-.lv-faders .sfader-label{font-size:.85em;color:#cfcfcf;font-weight:600;margin-top:6px}
+.lv-faders .sfader-label{display:flex;flex:0 0 auto;align-items:center;justify-content:center;min-height:calc(28px*var(--u));line-height:1.35;font-size:.85em;color:#cfcfcf;font-weight:600;margin-top:4px;white-space:nowrap;overflow:visible;letter-spacing:0;text-align:center}
 
 /* hue fader: rainbow slot, cap carries the current colour on its indicator line */
 .lv-faders .sfader.hue .sfader-track{width:calc(12px*var(--u));background:linear-gradient(to top,
