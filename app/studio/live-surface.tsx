@@ -115,12 +115,12 @@ export function LiveSurface() {
   const layers = [...new Set(s.quickfx.map((q) => q.layer))];
   const out = s.safety.outputEnabled;
 
-  const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?][] = [
+  const FADERS: [keyof typeof s.master, string, number, number, ((v: number) => string)?, boolean?][] = [
     ["brightness", "總亮度", 0, 1],
     ["speed", "速度", 0, 4, (v) => `${v.toFixed(2)}×`],
     ["size", "大小", 0, 2],
     ["animation", "動畫", 0, 2],
-    ["hue", "顏色", 0, 360, (v) => `${Math.round(v)}°`],
+    ["hue", "顏色", 0, 360, (v) => `${Math.round(v)}°`, true],
     ["rotation", "旋轉", -180, 180, (v) => `${Math.round(v)}°`],
   ];
   const fx16 = s.quickfx.filter((q) => q.layer === fxLayer).slice(0, 16);
@@ -162,9 +162,9 @@ export function LiveSurface() {
       </aside>
 
       <section className="lv-faders">
-        {FADERS.map(([k, label, min, max, fmt]) => (
+        {FADERS.map(([k, label, min, max, fmt, hue]) => (
           <div className="lv-fader" key={k}>
-            <Fader label={label} value={s.master[k]} min={min} max={max} fmt={fmt}
+            <Fader label={label} value={s.master[k]} min={min} max={max} fmt={fmt} hue={hue}
               onChange={(v) => send({ t: "setLiveControl", key: k, value: v })} />
           </div>
         ))}

@@ -42,17 +42,20 @@ export function CapBadge({ cap }: { cap?: Capability }) {
   return <span className={`cap cap-${cap}`} title="Backend capability">{t}</span>;
 }
 
-export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt }: {
-  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string;
+export function Fader({ label, value, min = 0, max = 1, onChange, color, fmt, hue }: {
+  label: string; value: number; min?: number; max?: number; onChange: (v: number) => void; color?: string; fmt?: (v: number) => string; hue?: boolean;
 }) {
   const { shown, touching, handlers } = useRelativeDrag(value, min, max, onChange, "y", 220);
   const pct = ((shown - min) / (max - min)) * 100;
+  // Hue fader: the whole track is the colour spectrum and the cap is the colour it sits on.
+  const hueDeg = (shown - min) / (max - min) * 360;
+  const capColor = hue ? `hsl(${hueDeg},100%,50%)` : undefined;
   return (
-    <div className={`sfader ${touching ? "touching" : ""}`}>
-      <div className="sfader-val">{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>
+    <div className={`sfader ${touching ? "touching" : ""} ${hue ? "hue" : ""}`}>
+      <div className="sfader-val" style={hue ? { color: capColor } : undefined}>{fmt ? fmt(shown) : Math.round(pct) + "%"}</div>
       <div className="sfader-track" {...handlers} onDoubleClick={() => onChange(max)}>
-        <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />
-        <div className="sfader-cap" style={{ bottom: `calc(${pct}% - ${pct * 0.26}px)` }} />
+        {!hue && <div className="sfader-fill" style={{ height: `${pct}%`, background: color }} />}
+        <div className="sfader-cap" style={{ bottom: `calc(${pct}% - ${pct * 0.26}px)`, background: capColor }} />
       </div>
       <div className="sfader-label">{label}</div>
     </div>

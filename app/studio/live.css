@@ -160,3 +160,29 @@
 .tc-punch-fx{flex:1;display:flex;flex-direction:column;gap:4px}
 .tc-fx-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(2,1fr);gap:4px}
 .tc-fx-grid .lv-fxchip{min-height:0}
+
+/* ===== nicer faders + hue track ===== */
+.lv-faders .sfader{background:linear-gradient(#333,#272727);border:1px solid #111;box-shadow:inset 0 1px 0 #4a4a4a;padding:8px 6px 10px}
+.lv-faders .sfader-val{font:600 1em ui-monospace,Consolas,monospace;color:#fff}
+.lv-faders .sfader-track{position:relative;width:calc(30px*var(--u));border:none;border-radius:999px;
+  background:linear-gradient(#0a0a0a,#000);box-shadow:inset 0 0 0 1px #000,inset 0 2px 6px rgba(0,0,0,.9),inset 0 0 0 2px #2c2c2c}
+.lv-faders .sfader-track::before{content:"";position:absolute;left:50%;top:10px;bottom:10px;width:3px;transform:translateX(-50%);
+  background:repeating-linear-gradient(#444 0 2px,transparent 2px 9px);border-radius:3px;opacity:.5}
+.lv-faders .sfader-fill{left:4px;right:4px;border-radius:999px;background:linear-gradient(var(--blue-line),var(--blue));opacity:.9;box-shadow:0 0 10px rgba(90,160,255,.4)}
+.lv-faders .sfader-cap{left:-5px;right:-5px;height:30px;border-radius:7px;border:none;
+  background:linear-gradient(#f4f4f4,#c4c4c4 48%,#a6a6a6 52%,#d8d8d8);
+  box-shadow:0 2px 6px rgba(0,0,0,.6),inset 0 1px 0 #fff,inset 0 -1px 0 rgba(0,0,0,.3)}
+.lv-faders .sfader-cap::after{content:"";position:absolute;left:7px;right:7px;top:50%;height:2px;transform:translateY(-50%);
+  background:rgba(0,0,0,.35);border-radius:2px;box-shadow:0 2px 0 rgba(255,255,255,.3),0 -2px 0 rgba(255,255,255,.3)}
+.lv-faders .sfader.touching .sfader-cap{box-shadow:0 2px 8px rgba(0,0,0,.6),0 0 0 2px var(--blue-line),inset 0 1px 0 #fff}
+.lv-faders .sfader-label{font-size:.85em;color:#cfcfcf;font-weight:600;margin-top:4px}
+
+/* hue fader: track is the full colour spectrum, cap takes the colour it sits on */
+.lv-faders .sfader.hue .sfader-track{background:linear-gradient(to top,
+  #ff0000 0%,#ffff00 17%,#00ff00 33%,#00ffff 50%,#0000ff 67%,#ff00ff 83%,#ff0000 100%);
+  box-shadow:inset 0 0 0 2px #000,inset 0 0 8px rgba(0,0,0,.5)}
+.lv-faders .sfader.hue .sfader-track::before{opacity:0}
+.lv-faders .sfader.hue .sfader-cap{border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.7),0 0 10px currentColor}
+.lv-faders .sfader.hue .sfader-cap::after{background:rgba(255,255,255,.55)}
+/* match in the timecode punch fader */
+.tc-punch-l .lv-fader .sfader{background:linear-gradient(#333,#272727);border:1px solid #111}
