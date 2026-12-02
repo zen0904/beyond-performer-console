@@ -69,9 +69,9 @@
 .lpad{position:relative;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:0;
   background:#000;border:2px solid #333 !important;min-height:0;min-width:0}
 .lpad.empty{background:#181818;border-color:#262626 !important}
-.lpad img{position:absolute;inset:0;width:100%;height:calc(100% - 1.9em);object-fit:contain;pointer-events:none}
+.lpad img{position:absolute;left:12%;right:12%;top:8%;width:76%;height:calc(66% - 0.5em);object-fit:contain;pointer-events:none}
 .lpad-num{position:absolute;left:6px;top:4px;font-size:.85em;color:#888}
-.lpad-name{position:relative;display:block;background:var(--cap);color:#fff;font-size:1em;font-weight:600;padding:4px 6px;
+.lpad-name{position:relative;display:block;background:var(--cap);color:#fff;font-size:1.3em;font-weight:700;letter-spacing:.3px;padding:7px 8px;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-top:3px solid var(--cue)}
 .lpad.running{border-color:var(--run) !important;box-shadow:inset 0 0 0 2px var(--run)}
 .lpad.running .lpad-name{background:#2a8a2a}
@@ -95,7 +95,7 @@
 
 /* phones / narrow: shrink side columns */
 @media (max-width:900px){ .live-surface{--u:1;grid-template-columns:96px minmax(0,1fr) 96px} }
-.lpad-art{position:absolute;inset:0;width:100%;height:calc(100% - 1.9em);padding:12% 18% 4%;pointer-events:none}
+.lpad-art{position:absolute;left:0;right:0;top:0;width:100%;height:64%;padding:14% 26% 2%;pointer-events:none}
 .lv-fxctl{flex:none;min-width:calc(72px*var(--u));display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;background:#1e1e1e;border:1px solid var(--line2) !important;font-size:.8em;color:var(--dim)}
 .lv-fxctl b{font-size:1.5em;color:var(--txt)}
 
