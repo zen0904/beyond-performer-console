@@ -1682,6 +1682,11 @@ fn serve_client(
     subscribers.lock().unwrap().push(tx);
     send_packet(&mut ws, &hello_packet(&backend, &sdk, beyond_host.clone()))?;
 
+    // SDK renders this client started. They keep sending frames to BEYOND until
+    // stopped, and BEYOND's own Blackout does not remove them, so a client that
+    // disappears (page closed, network lost, crash) must not leave them running.
+    let mut owned_renders: Vec<(String, String)> = Vec::new();
+    let result = (|| -> Result<(), Box<dyn std::error::Error>> {
     loop {
         while let Ok(out) = rx.try_recv() {
             ws.send(Message::Text(out.into()))?;
@@ -1689,6 +1694,17 @@ fn serve_client(
 
         match ws.read() {
             Ok(Message::Text(text)) => {
+                if text.contains("\"startRender\"") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) {
+                        if v["type"] == "startRender" {
+                            if let (Some(r), Some(i)) = (v["renderId"].as_str(), v["imageName"].as_str()) {
+                                if !owned_renders.iter().any(|(x, _)| x == r) {
+                                    owned_renders.push((r.to_owned(), i.to_owned()));
+                                }
+                            }
+                        }
+                    }
+                }
                 if let Some(packet) =
                     handle_packet(&text, &backend, &sdk, &programmer, &beyond_host)
                 {
@@ -1711,6 +1727,16 @@ fn serve_client(
         }
     }
     Ok(())
+    })();
+    for (render_id, image_name) in owned_renders {
+        if let Ok(mut guard) = sdk.lock() {
+            if let Some(runtime) = guard.as_mut() {
+                let _ = runtime.stop_render(&render_id);
+                let _ = runtime.delete_zone_image(&image_name);
+            }
+        }
+    }
+    result
 }
 
 fn build_ilda_bytes(

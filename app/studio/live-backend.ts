@@ -1339,10 +1339,13 @@ export class LiveBackend implements Backend {
           if (this.renderTimer) clearTimeout(this.renderTimer);
           this.renderTimer = null;
           await this.renderQueue;
-          if (this.renderActive) {
+          // Always stop the Studio SDK stream, even when this page did not start it
+          // (another page, a script or an earlier session may have): BEYOND's own
+          // BlackOut does not remove an SDK image, so it would keep playing.
+          {
             const imageName = "ZEN_Studio_Live";
-            await this.request("stopRender", { renderId: imageName }, "renderState");
-            await this.request("deleteSdkImage", { imageName });
+            await this.request("stopRender", { renderId: imageName }, "renderState").catch(() => {});
+            await this.request("deleteSdkImage", { imageName }).catch(() => {});
             this.renderActive = false;
           }
           // BEYOND BlackOut is a one-shot, not an ON/OFF latch.
