@@ -98,3 +98,6 @@ Implication: the things not found must be done by our own core (presets, cue aut
 - Bridge `storeNativeCueIlda`: snapshots every page (names/empty via MoboLaser 8085), requires a unique page name and an existing placeholder Cue in the target cell, imports, waits for the requested native Frames, sets the caption, then re-snapshots and fails loudly if any other cell changed.
 - Tested on page 78 "BeamBrush Test" cell 3: 24-frame star, 12-frame spiral, then 60-frame Tunnel stored from the Studio UI; empty cell refused; independent before/after diff of all 78 pages showed only the target cell changed. Workspace not saved (saving is still manual in BEYOND).
 - Studio: Store/Update on a BEYOND cell bakes the current shapes + enabled FX (60 frames @ 30 fps) into that cell. Failed commands now show a red toast.
+
+## BEYOND computer remote-access notes (2026-12-03)
+- The BEYOND PC reaches the internet through **Wi-Fi**. With "allow the computer to turn off this device to save power" enabled on that adapter, the Remote Desktop Commander (RDC) cloud link dropped after idle time. Turned off via WMI MSPower_DeviceEnable and Wi-Fi power-saving set to Maximum Performance. RDC itself is `node ... desktop-commander remote` started by hand; it is NOT in any startup key or task, so it will not come back after a reboot.
