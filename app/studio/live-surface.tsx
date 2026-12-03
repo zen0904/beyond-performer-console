@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { Command } from "./backend";
 import type { Cue } from "./model";
 import { useStudio } from "./store";
-import { Fader } from "./controls";
+import { ErrorToast, Fader } from "./controls";
 import { ShapePath, SwipeCell } from "./views";
 
 type Density = "6x4" | "8x4" | "8x5";
@@ -127,6 +127,7 @@ export function LiveSurface() {
 
   return (
     <div className="live-surface console">
+      <ErrorToast error={s.engineError} />
       {!s.connected && <div className="live-offline">與 BEYOND 斷線 — 指令不會送出，檢查 Bridge／網路</div>}
 
       <header className="lv-top">

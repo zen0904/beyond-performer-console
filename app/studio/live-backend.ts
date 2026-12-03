@@ -9,7 +9,7 @@ type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) 
 // Native Show load/save, ILDA import and render start can legitimately be slow.
 const SLOW_REQUESTS = new Set(["loadShow", "saveShow", "loadProgrammer", "saveNativeWorkspace",
   "listNativeWorkspaces", "listShows", "startRender", "previewFxFrame", "updateNativeCueAnimation",
-  "updateNativeCueFrame", "queryNativeCueThumbnails", "queryNativeCueRawFrames", "queryNativeZoneMesh"]);
+  "updateNativeCueFrame", "storeNativeCueIlda", "queryNativeCueThumbnails", "queryNativeCueRawFrames", "queryNativeZoneMesh"]);
 const REQUEST_TIMEOUT_MS = 12000;
 const SLOW_REQUEST_TIMEOUT_MS = 60000;
 const PROTOCOL = "beyond-studio/v1";
@@ -903,6 +903,7 @@ export class LiveBackend implements Backend {
   send(cmd: Command): void {
     if (!this.ready || this.socket?.readyState !== WebSocket.OPEN) {
       this.log("Offline: " + cmd.t);
+      this.fail("BEYOND 離線，指令沒有送出（" + cmd.t + "）");
       return;
     }
     if (cmd.t === "queryNativeFxNames" || cmd.t === "previewFxFrame") {
@@ -914,7 +915,10 @@ export class LiveBackend implements Backend {
     this.queue = this.queue.then(() => {
       if (epoch !== this.epoch) throw new Error("dropped, bridge reconnected before it ran");
       return this.dispatch(cmd);
-    }).catch((e: Error) => this.log(cmd.t + ": " + e.message));
+    }).catch((e: Error) => { this.log(cmd.t + ": " + e.message); this.fail(e.message); });
+  }
+  private fail(text: string) {
+    this.emit({ ...this.state, engineError: { text, at: Date.now() } });
   }
   private async command(op: string, args?: unknown) {
     await this.request("command", { command: args === undefined ? { op } : { op, args } });
@@ -951,8 +955,26 @@ export class LiveBackend implements Backend {
           await this.syncNativeThumbnails(cmd.page);
           return;
         }
-        // Store / Update and local operations still manage the Studio
-        // programmer only, not a native BEYOND Cue.
+        if (cmd.op === "store" || cmd.op === "update") {
+          // Native Store: bake the current Studio shapes + FX into BEYOND by
+          // replacing an existing (placeholder) Cue. The bridge selects the page
+          // by name, refuses empty cells and verifies no other cell changed.
+          const target = this.state.cues.find((q) => q.page === cmd.page && q.slot === cmd.slot);
+          if (!target || (!target.name && !target.nativeThumbnail)) {
+            throw new Error("BEYOND 空格不能直接存：先在這格放一個占位 Cue，再按 Store");
+          }
+          if (!this.state.shapes.length) throw new Error("Studio 目前沒有圖形可以存");
+          const name = cmd.name?.trim() || target.name || "Cue " + cmd.slot;
+          await this.request("storeNativeCueIlda", {
+            page: cmd.page, slot: cmd.slot, name, frames: 60, fps: 30,
+            startTimeSeconds: 0, bpm: this.state.master.bpm,
+            shapes: this.state.shapes, fx: this.state.fx.filter((f) => f.enabled), frame: this.state.frame,
+          }, "nativeCueStored");
+          await this.syncNativeThumbnails(cmd.page);
+          this.log(`Stored ${name} into BEYOND page ${cmd.page} cell ${cmd.slot}`);
+          return;
+        }
+        // Other operations still manage the Studio programmer only.
         await this.programmer(cmd);
         return;
       }

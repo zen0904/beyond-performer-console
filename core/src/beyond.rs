@@ -178,25 +178,28 @@ impl BeyondBackend {
     /// LoadCue is marked experimental by Pangolin; callers must confirm the
     /// original Cue with read_native_raw_cue before treating it as stored.
     pub fn import_cue_file(
-        &mut self, page: u32, slot: u32, file: &std::path::Path,
+        &mut self, page_name: &str, slot: u32, file: &std::path::Path,
     ) -> Result<(), SendError> {
-        if page == 0 || slot == 0 || slot > 256 {
+        if slot == 0 || slot > 256 {
             return Err(SendError::Transport("Invalid native Cue destination".into()));
         }
         let name = file.to_str().ok_or_else(|| {
             SendError::Transport("Native Cue import path is not UTF-8".into())
         })?;
-        if name.contains('"') || name.contains('\n') || name.contains('\r') {
-            return Err(SendError::Transport("Invalid native Cue import path".into()));
+        for text in [name, page_name] {
+            if text.is_empty() || text.contains('"') || text.contains('\n') || text.contains('\r') {
+                return Err(SendError::Transport("Invalid native Cue import path or page name".into()));
+            }
         }
-        // BEYOND LoadCue imports to the CURRENT focused Cue, not necessarily
-        // the one whose Selected flag was last toggled. Set the PangoScript
-        // grid context, absolute page and focused cell first; never rely
-        // on the old SetPage OSC ACK (it can leave Grid.PageIndex unchanged).
+        // BEYOND LoadCue replaces the content of the CURRENT focused Cue of the
+        // visible main grid. Verified on BEYOND 5.5 build 2030 (2026-12-03):
+        // SetPage/SelectPage numbers follow the visible category's tabs and can
+        // silently leave another page on screen, while FocusCellIndex then moves
+        // focus on that wrong page. SelectPageName switches category and page
+        // together, so select by the page's unique name.
         self.talk_command("SelectGrid 1")?;
-        self.talk_command(&format!("SelectPage {page}"))?;
+        self.talk_command(&format!("SelectPageName \"{page_name}\""))?;
         self.talk_command(&format!("FocusCellIndex {slot}"))?;
-        self.talk_command(&format!("SelectCue {page},{slot},1"))?;
         self.talk_command(&format!("LoadCue \"{name}\""))
     }
 

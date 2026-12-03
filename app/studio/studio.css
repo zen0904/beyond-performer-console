@@ -669,3 +669,4 @@ button.st.out.on{box-shadow:none}
 .flow-stage>.attrbar{flex:none;max-height:calc(190px*var(--u));overflow:auto;border-top:2px solid var(--blue,#3a6fc8)}
 .flow-stage>.attrbar .encoders{grid-template-columns:repeat(auto-fill,minmax(calc(150px*var(--u)),1fr))}
 .studio.touch .flow-stage>.attrbar{max-height:calc(210px*var(--u))}
+.error-toast{position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:90;max-width:80vw;padding:10px 16px;background:#7a1010;border:2px solid #ff5a5a;color:#fff;font-weight:600;box-shadow:0 6px 20px rgba(0,0,0,.6);cursor:pointer}

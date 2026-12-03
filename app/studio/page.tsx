@@ -4,6 +4,7 @@ import "./studio.css";
 import { useStudio } from "./store";
 import { StageView } from "./stage";
 import { CommandLine } from "./cmdline";
+import { ErrorToast } from "./controls";
 import {
   AttributeBar, CueGrid, FilePage, FxEditor, LivePage, PresetPool, ProjectorPage, QuickFxPool,
   SafetyPage, SelectionBar, ShapeEditor, StatusBar, TimelinePage, ZonePage, LooksPalette,
@@ -196,6 +197,7 @@ export default function Studio() {
       </nav>
       <main className="pagebody">{main}</main>
       <CommandLine s={s} send={send} keypad={!desk} />
+      <ErrorToast error={s.engineError} />
     </div>
   );
 }

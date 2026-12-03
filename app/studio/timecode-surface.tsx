@@ -8,7 +8,7 @@ import React, { useEffect, useRef, useState } from "react";
 import type { Command } from "./backend";
 import type { StudioState, Timeline } from "./model";
 import { useStudio } from "./store";
-import { Fader } from "./controls";
+import { ErrorToast, Fader } from "./controls";
 
 const TRACK_COLOR: Record<string, string> = { cue: "#3a6fc8", fx: "#f0b020", zone: "#40d0e0", automation: "#e468d8" };
 const fmtTc = (s: StudioState) => {
@@ -74,6 +74,7 @@ export function TimecodeSurface() {
 
   return (
     <div className="live-surface tc-surface">
+      <ErrorToast error={s.engineError} />
       {!s.connected && <div className="live-offline">與 BEYOND 斷線 — 時間碼為最後讀回值</div>}
 
       <header className="lv-top">

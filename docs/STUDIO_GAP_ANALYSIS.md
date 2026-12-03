@@ -90,3 +90,11 @@ Implication: the things not found must be done by our own core (presets, cue aut
 - The Studio bridge must run in BEYOND's interactive desktop session **and** with the same elevation as BEYOND. Launched over SSH it lands in Session 0 and sees nothing; launched non-elevated it finds BEYOND's window but Windows UIPI silently drops the WM_USER queries, so the SDK reports version 0 / 0 projectors / 0 zones and the UI stays "offline".
 - Current launch: `beyond_bridge_watch.exe` (core/src/bin/beyond_bridge_watch.rs) runs hidden from scheduled task "ZEN BEYOND Bridge Watch" (AtLogOn user zen, Interactive, RunLevel Highest). It starts the bridge when BEYOND.exe appears, stops it when BEYOND exits, restarts it if it dies. Log: StudioBridge\watch.log.
 - The Mini serves the web UI with `python3 -m http.server 3000 --directory out`. That server does not map `/live` to `live.html` (it shows the `out/live/` RSC folder instead), so all in-app links use `live.html`, `studio.html`, `timecode.html`.
+
+## Native Cue Store (verified 2026-12-03, BEYOND 5.5 build 2030)
+
+- BEYOND `LoadCue` replaces the content of the focused Cue in the visible main grid. It cannot create a Cue in an empty cell (it then hits whichever Cue was focused before).
+- `SetPage N` / `SelectPage N` follow the tabs of the visible category and can leave another page on screen while `FocusCellIndex` moves focus on that wrong page. `SelectPageName "<name>"` switches category and page together — the bridge now uses it.
+- Bridge `storeNativeCueIlda`: snapshots every page (names/empty via MoboLaser 8085), requires a unique page name and an existing placeholder Cue in the target cell, imports, waits for the requested native Frames, sets the caption, then re-snapshots and fails loudly if any other cell changed.
+- Tested on page 78 "BeamBrush Test" cell 3: 24-frame star, 12-frame spiral, then 60-frame Tunnel stored from the Studio UI; empty cell refused; independent before/after diff of all 78 pages showed only the target cell changed. Workspace not saved (saving is still manual in BEYOND).
+- Studio: Store/Update on a BEYOND cell bakes the current shapes + enabled FX (60 frames @ 30 fps) into that cell. Failed commands now show a red toast.

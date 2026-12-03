@@ -2131,12 +2131,22 @@ fn handle_packet(
         } => {
             #[cfg(windows)]
             let result = (|| -> Result<(usize, usize), String> {
-                // This only creates an empty native Cue. Existing Cue Frame
-                // edits use the separate, already proven memory writer.
-                let native_page = cue_mobo::read_page(page, beyond_host)?;
-                if !native_page.cues.iter().any(|cue| cue.slot == slot && cue.empty) {
-                    return Err("Native Store needs a confirmed empty BEYOND Cue slot".into());
+                // LoadCue cannot create a Cue in an empty cell: BEYOND then loads
+                // into whatever Cue was focused before. Store therefore replaces
+                // an EXISTING (placeholder) Cue, selected by its unique page name,
+                // and proves afterwards that no other cell in any page changed.
+                let before = cue_mobo::snapshot_pages(beyond_host)?;
+                let (page_name, cells) = before.get(page as usize - 1)
+                    .ok_or("BEYOND page does not exist")?;
+                if before.iter().filter(|(n, _)| n == page_name).count() != 1 {
+                    return Err(format!("Page name \"{page_name}\" is not unique; rename the page before storing"));
                 }
+                match cells.get(slot as usize - 1) {
+                    Some((_, false)) => {}
+                    Some((_, true)) => return Err("Store needs an existing placeholder Cue in this cell (BEYOND cannot import into an empty cell)".into()),
+                    None => return Err("BEYOND cell does not exist".into()),
+                }
+                let page_name = page_name.clone();
                 let (bytes, _expected_points) = build_ilda_bytes(
                     &name, frames, fps, start_time_seconds, &shapes, &fx, bpm, &frame,
                 )?;
@@ -2148,7 +2158,7 @@ fn handle_packet(
                 std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
                 let operation = (|| -> Result<(usize, usize), String> {
                     backend.lock().map_err(|e| e.to_string())?
-                        .import_cue_file(page, slot, &path)
+                        .import_cue_file(&page_name, slot, &path)
                         .map_err(|e| format!("{e:?}"))?;
                     // Pangolin labels LoadCue experimental; require native
                     // TlxCue/TBoxList 0x65 Frame memory, not a Talk ACK.
@@ -2171,6 +2181,19 @@ fn handle_packet(
                                         cue_memory::read_native_raw_cue(page, slot)
                                     {
                                         if after.cue_name == name {
+                                            // Prove nothing else changed anywhere.
+                                            let now = cue_mobo::snapshot_pages(beyond_host)?;
+                                            let mut stray = Vec::new();
+                                            for (p, ((_, a), (_, b))) in before.iter().zip(now.iter()).enumerate() {
+                                                for (c, (x, y)) in a.iter().zip(b.iter()).enumerate() {
+                                                    if (p as u32 + 1, c as u32 + 1) != (page, slot) && x != y {
+                                                        stray.push(format!("page {} cell {}", p + 1, c + 1));
+                                                    }
+                                                }
+                                            }
+                                            if !stray.is_empty() {
+                                                return Err(format!("DANGER: other cells changed ({}). Do NOT save the BEYOND workspace; close BEYOND without saving and reopen to restore.", stray.join(", ")));
+                                            }
                                             return Ok((after.frames.len(), actual_points));
                                         }
                                     }

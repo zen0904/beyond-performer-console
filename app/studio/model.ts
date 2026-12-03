@@ -250,6 +250,8 @@ export type StudioState = {
     frames: NativeCueVectorFrame[];
   };
   nativeCuePointError?: string;
+  // Last failed engine command, shown as a toast (cleared by the UI).
+  engineError?: { text: string; at: number };
   shapes: ShapeObj[];
   frame: FrameSettings;
   fx: FxNode[];

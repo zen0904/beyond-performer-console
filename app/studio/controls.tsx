@@ -161,3 +161,16 @@ export function useLongPress(onLong: () => void, ms = 500) {
     fired: () => fired.current,
   };
 }
+
+// Red toast for the last failed engine command; hides after 8 s or on tap.
+export function ErrorToast({ error }: { error?: { text: string; at: number } }) {
+  const [hidden, setHidden] = useState<number>(0);
+  const [, tick] = useState(0);
+  React.useEffect(() => {
+    if (!error) return;
+    const t = setTimeout(() => tick((n) => n + 1), 8200);
+    return () => clearTimeout(t);
+  }, [error]);
+  if (!error || hidden === error.at || Date.now() - error.at > 8000) return null;
+  return <div className="error-toast" onPointerDown={() => setHidden(error.at)}>⚠ {error.text}</div>;
+}

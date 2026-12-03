@@ -656,3 +656,52 @@ fn fetch_cue_frame(
     }
     Err("BEYOND did not return the requested Cue frame".into())
 }
+
+/// Light snapshot of every Cue grid page: page name + per cell (name, empty).
+/// Used to prove a native Cue import touched only its target cell.
+pub type PageSnapshot = Vec<(String, Vec<(String, bool)>)>;
+
+pub fn snapshot_pages(host: &str) -> Result<PageSnapshot, String> {
+    let mut ws = connect_native(host)?;
+    request(&mut ws, json!({"Cmd":"wsinfo"}))?;
+    let started = Instant::now();
+    let mut count: Option<usize> = None;
+    let mut out: Vec<Option<(String, Vec<(String, bool)>)>> = Vec::new();
+    while started.elapsed() < Duration::from_secs(20) {
+        let raw = match ws.read() {
+            Ok(Message::Text(raw)) => raw,
+            Ok(_) => continue,
+            Err(tungstenite::Error::Io(e))
+                if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(format!("BEYOND page snapshot: {e}")),
+        };
+        let Ok(packet) = serde_json::from_str::<Value>(&raw) else { continue };
+        if packet["topic"] != "cmd" { continue; }
+        let info = &packet["info"];
+        if count.is_none() {
+            if let Some(all) = info["allPages"].as_array() {
+                count = Some(all.len());
+                out = vec![None; all.len()];
+                for i in 0..all.len() {
+                    request(&mut ws, json!({"Cmd":"pageinfo","index":i}))?;
+                }
+                continue;
+            }
+        }
+        if let (Some(idx), Some(cues)) = (info["info"]["pageIndex"].as_u64(), info["cue"].as_array()) {
+            let idx = idx as usize;
+            if idx < out.len() {
+                let name = info["info"]["pageName"].as_str().unwrap_or("").to_owned();
+                let cells = cues.iter().map(|c| (
+                    c["name"].as_str().unwrap_or("").to_owned(),
+                    c["empty"].as_bool().unwrap_or(false),
+                )).collect();
+                out[idx] = Some((name, cells));
+            }
+            if count.is_some() && out.iter().all(Option::is_some) {
+                return Ok(out.into_iter().map(Option::unwrap).collect());
+            }
+        }
+    }
+    Err("BEYOND page snapshot timed out".into())
+}
