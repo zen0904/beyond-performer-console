@@ -88,5 +88,5 @@ Implication: the things not found must be done by our own core (presets, cue aut
 ## Deployment notes (2026-12-03)
 
 - The Studio bridge must run in BEYOND's interactive desktop session **and** with the same elevation as BEYOND. Launched over SSH it lands in Session 0 and sees nothing; launched non-elevated it finds BEYOND's window but Windows UIPI silently drops the WM_USER queries, so the SDK reports version 0 / 0 projectors / 0 zones and the UI stays "offline".
-- Current launch: scheduled task "ZEN Studio Bridge (manual start)" on DESKTOP-8CP6JJL (user zen, Interactive, RunLevel Highest, no trigger). Start it with Start-ScheduledTask; it does not auto-start at boot.
+- Current launch: `beyond_bridge_watch.exe` (core/src/bin/beyond_bridge_watch.rs) runs hidden from scheduled task "ZEN BEYOND Bridge Watch" (AtLogOn user zen, Interactive, RunLevel Highest). It starts the bridge when BEYOND.exe appears, stops it when BEYOND exits, restarts it if it dies. Log: StudioBridge\watch.log.
 - The Mini serves the web UI with `python3 -m http.server 3000 --directory out`. That server does not map `/live` to `live.html` (it shows the `out/live/` RSC folder instead), so all in-app links use `live.html`, `studio.html`, `timecode.html`.
