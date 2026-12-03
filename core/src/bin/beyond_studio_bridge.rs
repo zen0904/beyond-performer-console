@@ -206,6 +206,10 @@ enum ClientPacket {
     SaveWorkspaceViaMenu {
         request_id: String,
     },
+    RunBeyondMenu {
+        request_id: String,
+        item: String,
+    },
     SaveNativeWorkspace {
         request_id: String,
     },
@@ -2193,12 +2197,53 @@ fn handle_packet(
                 if before.iter().filter(|(n, _)| n == page_name).count() != 1 {
                     return Err(format!("Page name \"{page_name}\" is not unique; rename the page before storing"));
                 }
-                match cells.get(slot as usize - 1) {
-                    Some((_, false)) => {}
-                    Some((_, true)) => return Err("Store needs an existing placeholder Cue in this cell (BEYOND cannot import into an empty cell)".into()),
+                let target_empty = match cells.get(slot as usize - 1) {
+                    Some((_, empty)) => *empty,
                     None => return Err("BEYOND cell does not exist".into()),
-                }
+                };
+                let template = cells.iter().position(|(_, e)| !*e).map(|i| i as u32 + 1);
                 let page_name = page_name.clone();
+                if target_empty {
+                    // BEYOND cannot import into an empty cell. Copy an existing Cue of the same page
+                    // with BEYOND's own Edit > Copy cue / Paste cue, then replace its content.
+                    let template = template.ok_or("This page has no Cue to copy; put any Cue on the page first")?;
+                    let sel = |b: &mut beyond_studio_core::beyond::BeyondBackend, s: u32, on: u8| -> Result<(), String> {
+                        b.grid_script(&[format!("SelectCue {page},{s},{on}")]).map_err(|e| format!("{e:?}"))
+                    };
+                    {
+                        let mut b = backend.lock().map_err(|e| e.to_string())?;
+                        b.grid_script(&["SelectGrid 1".into(), format!("SelectPageName \"{page_name}\"")])
+                            .map_err(|e| format!("{e:?}"))?;
+                        // "Marked" cells (the sigma in a cell's corner) make BEYOND ask whether to paste into
+                        // all marked Cues, so clear every mark on this page first.
+                        for c in 1..=cells.len() as u32 { sel(&mut b, c, 0)?; }
+                        b.grid_script(&[format!("FocusCellIndex {template}")]).map_err(|e| format!("{e:?}"))?;
+                        sel(&mut b, template, 1)?;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    ui_menu::run("Edit/Copy cue")?;
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    {
+                        let mut b = backend.lock().map_err(|e| e.to_string())?;
+                        sel(&mut b, template, 0)?;
+                        b.grid_script(&[format!("FocusCellIndex {slot}")]).map_err(|e| format!("{e:?}"))?;
+                        sel(&mut b, slot, 1)?;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(400));
+                    ui_menu::run("Edit/Paste cue")?;
+                    std::thread::sleep(std::time::Duration::from_millis(700));
+                    if ui_menu::close_dialogs("Paste multiple cue")? > 0 {
+                        return Err("BEYOND asked to paste into several marked Cues; cancelled it. Unmark other Cues (sigma) and try again".into());
+                    }
+                    let mut pasted = false;
+                    for _ in 0..30 {
+                        std::thread::sleep(std::time::Duration::from_millis(300));
+                        let now = cue_mobo::snapshot_pages(beyond_host)?;
+                        if now.get(page as usize - 1).and_then(|(_, c)| c.get(slot as usize - 1)).is_some_and(|(_, e)| !*e) { pasted = true; break; }
+                    }
+                    if let Ok(mut b) = backend.lock() { let _ = sel(&mut b, slot, 0); }
+                    if !pasted { return Err("Paste cue did not fill the empty cell".into()); }
+                }
                 let (bytes, _expected_points) = build_ilda_bytes(
                     &name, frames, fps, start_time_seconds, &shapes, &fx, bpm, &frame,
                 )?;
@@ -2314,6 +2359,10 @@ fn handle_packet(
         },
         ClientPacket::ListBeyondMenu { request_id } => match ui_menu::list() {
             Ok(items) => Some(ServerPacket::BeyondMenu { protocol: PROTOCOL, request_id, items }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
+        ClientPacket::RunBeyondMenu { request_id, item } => match ui_menu::run(&item) {
+            Ok(_) => Some(ServerPacket::Ack { protocol: PROTOCOL, request_id: Some(request_id) }),
             Err(e) => Some(error_packet(Some(request_id), e)),
         },
         ClientPacket::SaveWorkspaceViaMenu { request_id } => {

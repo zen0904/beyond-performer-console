@@ -957,14 +957,12 @@ export class LiveBackend implements Backend {
         }
         if (cmd.op === "store" || cmd.op === "update") {
           // Native Store: bake the current Studio shapes + FX into BEYOND by
-          // replacing an existing (placeholder) Cue. The bridge selects the page
+          // replacing a Cue (an empty cell is first filled by copying one). The bridge selects the page
           // by name, refuses empty cells and verifies no other cell changed.
+          // An empty cell is fine: the bridge copies a Cue of the same page into it first.
           const target = this.state.cues.find((q) => q.page === cmd.page && q.slot === cmd.slot);
-          if (!target || (!target.name && !target.nativeThumbnail)) {
-            throw new Error("BEYOND 空格不能直接存：先在這格放一個占位 Cue，再按 Store");
-          }
           if (!this.state.shapes.length) throw new Error("Studio 目前沒有圖形可以存");
-          const name = cmd.name?.trim() || target.name || "Cue " + cmd.slot;
+          const name = cmd.name?.trim() || target?.name || "Cue " + cmd.slot;
           await this.request("storeNativeCueIlda", {
             page: cmd.page, slot: cmd.slot, name, frames: 60, fps: 30,
             startTimeSeconds: 0, bpm: this.state.master.bpm,

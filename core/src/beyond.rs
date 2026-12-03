@@ -203,6 +203,26 @@ impl BeyondBackend {
         self.talk_command(&format!("LoadCue \"{name}\""))
     }
 
+    /// A few PangoScript lines used to point BEYOND's main grid at a Cue (never anything else).
+    pub fn grid_script(&mut self, lines: &[String]) -> Result<(), SendError> {
+        for l in lines {
+            let ok = l == "SelectGrid 1"
+                || l.starts_with("SelectPageName \"") && !l[16..].contains(['\n', '\r']) && l.ends_with('"') && l[16..l.len() - 1].find('"').is_none()
+                || l.strip_prefix("FocusCellIndex ").is_some_and(|n| n.parse::<u32>().is_ok())
+                || l.strip_prefix("SelectCue ").is_some_and(|a| {
+                    let p: Vec<&str> = a.split(',').collect();
+                    p.len() == 3 && p.iter().all(|x| x.parse::<u32>().is_ok()) && matches!(p[2], "0" | "1")
+                });
+            if !ok { return Err(SendError::Transport(format!("grid script line not allowed: {l}"))); }
+            // A busy BEYOND redraws its grid after each selection; give it time to answer.
+            if self.talk.is_none() { self.enable_talk().map_err(io_err)?; }
+            if let Some(t) = self.talk.as_mut() { t.set_read_timeout(std::time::Duration::from_millis(2000)); }
+            self.talk_command(l)?;
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        Ok(())
+    }
+
     /// Native Cue Brightness belongs to the selected BEYOND grid Cue, not
     /// Studio's global Master Brightness.
     pub fn set_cue_brightness(
