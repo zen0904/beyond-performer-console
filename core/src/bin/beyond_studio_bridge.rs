@@ -15,6 +15,9 @@ mod cue_mobo;
 #[path = "beyond_studio_bridge/cue_memory.rs"]
 mod cue_memory;
 
+#[path = "beyond_studio_bridge/ui_menu.rs"]
+mod ui_menu;
+
 
 #[cfg(windows)]
 use beyond_studio_core::{
@@ -196,6 +199,12 @@ enum ClientPacket {
         #[serde(default = "default_bpm")]
         bpm: f32,
         frame: FrameSettings,
+    },
+    ListBeyondMenu {
+        request_id: String,
+    },
+    SaveWorkspaceViaMenu {
+        request_id: String,
     },
     SaveNativeWorkspace {
         request_id: String,
@@ -551,6 +560,23 @@ enum ServerPacket {
         time_ms: u32,
         images: Vec<cue_mobo::NativeCueAnimatedImage>,
         playheads: Vec<cue_memory::NativeCuePlayhead>,
+    },
+    BeyondMenu {
+        protocol: &'static str,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        items: Vec<ui_menu::MenuItemInfo>,
+    },
+    WorkspaceSavedViaMenu {
+        protocol: &'static str,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        path: String,
+        bytes: u64,
+        #[serde(rename = "beforeMs")]
+        before_ms: u64,
+        #[serde(rename = "afterMs")]
+        after_ms: u64,
     },
     NativeWorkspaceSaved {
         protocol: &'static str,
@@ -2286,6 +2312,52 @@ fn handle_packet(
             }),
             Err(e) => Some(error_packet(Some(request_id), e)),
         },
+        ClientPacket::ListBeyondMenu { request_id } => match ui_menu::list() {
+            Ok(items) => Some(ServerPacket::BeyondMenu { protocol: PROTOCOL, request_id, items }),
+            Err(e) => Some(error_packet(Some(request_id), e)),
+        },
+        ClientPacket::SaveWorkspaceViaMenu { request_id } => {
+            // Press BEYOND's own File > Save Workspace and prove the file changed.
+            let result = (|| -> Result<(String, u64, u64, u64), String> {
+                let page = cue_mobo::read_page(1, beyond_host)?;
+                let path = page.active_workspace_path.ok_or("BEYOND did not report the workspace file")?;
+                let meta = |p: &str| std::fs::metadata(p).map_err(|e| format!("workspace file {p}: {e}"));
+                let before = meta(&path)?;
+                let before_t = before.modified().map_err(|e| e.to_string())?;
+                // Keep a copy of the file as it is on disk before we overwrite it.
+                let backup_dir = std::path::Path::new(&path).parent().map(|d| d.join("Backup")).ok_or("workspace path has no folder")?;
+                std::fs::create_dir_all(&backup_dir).map_err(|e| e.to_string())?;
+                let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                let backup = backup_dir.join(format!("zen_before_menu_save_{stamp}.BeyondWorkspace"));
+                std::fs::copy(&path, &backup).map_err(|e| format!("backup failed, not saving: {e}"))?;
+                ui_menu::run("File/Save Workspace")?;
+                let started = std::time::Instant::now();
+                while started.elapsed() < std::time::Duration::from_secs(120) {
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    let now = meta(&path)?;
+                    let t = now.modified().map_err(|e| e.to_string())?;
+                    // A big workspace is rewritten for a while; wait until the size settles.
+                    if t > before_t {
+                        let mut last = now.len();
+                        let mut stable = 0;
+                        while stable < 3 && started.elapsed() < std::time::Duration::from_secs(120) {
+                            std::thread::sleep(std::time::Duration::from_millis(700));
+                            let len = meta(&path)?.len();
+                            if len == last { stable += 1 } else { stable = 0; last = len }
+                        }
+                        let ms = |t: std::time::SystemTime| t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0);
+                        return Ok((path, last, ms(before_t), ms(t)));
+                    }
+                }
+                Err("Menu command was sent but the workspace file did not change within 120 s (a BEYOND dialog may be open — check the screen)".into())
+            })();
+            match result {
+                Ok((path, bytes, before_ms, after_ms)) => Some(ServerPacket::WorkspaceSavedViaMenu {
+                    protocol: PROTOCOL, request_id, path, bytes, before_ms, after_ms,
+                }),
+                Err(e) => Some(error_packet(Some(request_id), e)),
+            }
+        }
         ClientPacket::SaveNativeWorkspace { request_id } => {
             #[cfg(windows)]
             let result = cue_memory::native_zones_file_path()

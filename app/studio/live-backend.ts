@@ -7,7 +7,7 @@ import { initialState, NATIVE_UGC_FIELDS, type Capability, type NativeCueVectorF
 type Packet = { type: string; requestId?: string; error?: string; [key: string]: unknown };
 type Pending = { kind: string; resolve: (p: Packet) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };
 // Native Show load/save, ILDA import and render start can legitimately be slow.
-const SLOW_REQUESTS = new Set(["loadShow", "saveShow", "loadProgrammer", "saveNativeWorkspace",
+const SLOW_REQUESTS = new Set(["loadShow", "saveShow", "loadProgrammer", "saveNativeWorkspace", "saveWorkspaceViaMenu",
   "listNativeWorkspaces", "listShows", "startRender", "previewFxFrame", "updateNativeCueAnimation",
   "updateNativeCueFrame", "storeNativeCueIlda", "queryNativeCueThumbnails", "queryNativeCueRawFrames", "queryNativeZoneMesh"]);
 const REQUEST_TIMEOUT_MS = 12000;
@@ -1491,8 +1491,11 @@ export class LiveBackend implements Backend {
         return;
       }
       case "saveNativeWorkspace": {
-        const result = await this.request("saveNativeWorkspace", {}, "nativeWorkspaceSaved");
-        this.log("BEYOND Workspace saved: " + String(result.path ?? ""));
+        // BEYOND has no save command; the bridge presses its own File > Save Workspace
+        // (after backing the file up) and proves the file changed.
+        const result = await this.request("saveWorkspaceViaMenu", {}, "workspaceSavedViaMenu");
+        this.log("BEYOND Workspace saved: " + String(result.path ?? "") + " (" + String(result.bytes ?? "") + " bytes)");
+        this.emit({ ...this.state, workspace: { ...this.state.workspace, dirty: false, autosave: new Date().toLocaleTimeString() } });
         return;
       }
       case "saveWorkspace":

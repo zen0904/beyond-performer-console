@@ -101,3 +101,10 @@ Implication: the things not found must be done by our own core (presets, cue aut
 
 ## BEYOND computer remote-access notes (2026-12-03)
 - The BEYOND PC reaches the internet through **Wi-Fi**. With "allow the computer to turn off this device to save power" enabled on that adapter, the Remote Desktop Commander (RDC) cloud link dropped after idle time. Turned off via WMI MSPower_DeviceEnable and Wi-Fi power-saving set to Maximum Performance. RDC itself is `node ... desktop-commander remote` started by hand; it is NOT in any startup key or task, so it will not come back after a reboot.
+
+## BEYOND Lab: saving the workspace from outside (verified 2026-12-03, BEYOND 5.5 build 2030)
+
+- BEYOND exposes no save command (not in PangoScript, not in the 189 OSC addresses, not in MoboLaser). Its File menu is a real Win32 HMENU, but the items are owner-drawn (no captions), so they are identified by **position** taken from BEYOND's own form definition: File → #0 New Workspace, #1 Open, **#2 Save Workspace**, #3 Save Workspace as…, #4 separator.
+- Bridge packets: `listBeyondMenu` (read-only, 211 items with command ids) and `saveWorkspaceViaMenu`. The latter refuses unless the layout matches (13 top menus, File has 25 items, #2/#3 enabled with consecutive ids, #4 absent), copies the file to `Workspaces\Backup\zen_before_menu_save_<unix>.BeyondWorkspace`, posts the item's WM_COMMAND to BEYOND's main window (the bridge must be elevated like BEYOND), then waits for the file time to change and the size to settle (up to 120 s). It fails loudly if nothing changed (e.g. a dialog is open).
+- Tested: workspace 387,612,424 → 388,538,572 bytes, file time updated, backup identical to the pre-save file, BEYOND responding, no dialog left, all 78 pages unchanged by the save. Studio File page "Save BEYOND Workspace" and the shared MCP (`zen_beyond_edit` with `saveWorkspaceViaMenu` / `listBeyondMenu`) use it.
+- Same technique can drive other menu-only features later by adding positions to `ui_menu::ALLOWED` after checking them against the form definition.
