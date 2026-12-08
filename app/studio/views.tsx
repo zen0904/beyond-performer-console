@@ -194,13 +194,9 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
       else send({ t: "playCue", page, slot: c.slot, how: trig === "restart" ? "restart" : "toggle" });
       return;
     }
-    if (mode === "nativeFrame" && c.nativeThumbnail && s.shapes.length) {
-      send({ t: "updateNativeCueFrame", page, slot: c.slot,
-        frame: 1, timeMs: s.fxFramePreview?.timeMs ?? 0 });
-    }
-    if (mode === "nativeAnimation" && c.nativeThumbnail && s.shapes.length) {
-      send({ t: "updateNativeCueAnimation", page, slot: c.slot,
-        timeMs: s.fxFramePreview?.timeMs ?? 0, fps: s.timecode.fps });
+    if ((mode === "nativeFrame" || mode === "nativeAnimation") && (c.name || c.nativeThumbnail)) {
+      send({ t: "focusCue", page, slot: c.slot });
+      setEditing(c.slot);
     }
     if (mode === "store") send({ t: "cueOp", op: "store", page, slot: c.slot });
     if (mode === "update" && c.name) send({ t: "cueOp", op: "update", page, slot: c.slot });
@@ -256,9 +252,9 @@ export function CueGrid({ s, send, be, cols = 10, rows = 4 }: P & { cols?: numbe
         ["store", "update", "delete", "move", "copy"].includes(mode) &&
         <div className="mode-banner">Studio Programmer only — this action does not modify the native BEYOND Cue. Native Rename writes the real Cue caption.</div>}
       {mode !== "go" && <div className="mode-banner">{mode === "nativeFrame"
-        ? "請點選已存在的原生 Frame Cue，將 Studio 畫面寫入 Frame 1（動態效果為當下時間快照）。"
+        ? "請點選 Cue，先確認原生 Frame 讀回，再選擇是否寫入。"
         : mode === "nativeAnimation"
-        ? "點選既有動畫 Cue，將 Studio Point／Line／Color／FX 依 Timecode FPS 取樣寫入全部原生 Frames。"
+        ? "請點選 Cue，先確認原生動畫 Frame 讀回，再選擇是否寫入。"
         : cap1(mode) + " — " + (pick !== null ? "tap destination" : "tap a cue")}</div>}
       {s.nativeCuePointError && <div className="mode-banner">{s.nativeCuePointError}</div>}
       <div className="cuegrid" style={{ gridTemplateColumns: `repeat(${cols}, 1fr)` }}>
@@ -413,8 +409,8 @@ function NativeCuePointEditor({ s, send, cue, timeMs }: {
     </label>
   );
   return <div className="panel">
-    <div className="tool-title">BEYOND native Frame · editable points</div>
-    {!vectors ? <span className="muted">Reading original Cue points…</span> : <>
+    <div className="tool-title">BEYOND native Frame · point readback</div>
+    {!vectors ? <span className="muted">{s.nativeCuePointError ? "無法讀取可編輯的原生 Frame；Shape / Synth 請使用 BEYOND 原廠編輯器。" : "Reading original Cue points…"}</span> : vectors.frames.length === 0 ? <span className="muted">沒有可編輯的原生 Frame。</span> : <>
       <div className="ce-grid">
         <label>Frame
           <select value={frameIndex} onChange={(e) => { setFrameIndex(Number(e.target.value)); setPointIndex(1); }}>
@@ -490,14 +486,14 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
   const set = (patch: Partial<Cue>) => send({ t: "setCue", page: cue.page, slot: cue.slot, patch });
   const rows = Object.entries(cue.content);
   const [frameTimeMs, setFrameTimeMs] = useState(0);
-  const hasNativeFrame = Boolean(cue.nativeThumbnail);
+  const hasNativePreview = Boolean(cue.nativeThumbnail);
   useEffect(() => {
-    if (!hasNativeFrame) return;
+    if (!hasNativePreview) return;
     const timeout = setTimeout(() => send({
       t: "previewNativeCueFrame", page: cue.page, slot: cue.slot, timeMs: frameTimeMs,
     }), 100);
     return () => clearTimeout(timeout);
-  }, [cue.page, cue.slot, frameTimeMs, hasNativeFrame]);
+  }, [cue.page, cue.slot, frameTimeMs, hasNativePreview]);
   const preview = s.nativeFramePreview?.page === cue.page
     && s.nativeFramePreview?.slot === cue.slot
     && s.nativeFramePreview?.timeMs === frameTimeMs
@@ -515,8 +511,8 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
       <div className="modal cue-editor">
         <h3>Edit cue {cue.page}.{cue.slot}</h3>
         {cue.nativeCueType !== undefined && <span className="muted">BEYOND CueType: {cue.nativeCueType}</span>}
-        {hasNativeFrame && <div className="panel">
-          <div className="tool-title">BEYOND Native Frame · time preview</div>
+        {hasNativePreview && <div className="panel">
+          <div className="tool-title">BEYOND Cue · time preview</div>
           <img src={preview} alt="BEYOND rendered Cue frame"
             style={{ display: "block", width: 256, height: 256, maxWidth: "100%",
               objectFit: "contain", background: "#000", margin: "0 auto 10px" }} />
@@ -527,7 +523,7 @@ function CueEditor({ s, send, cue, onClose }: { s: StudioState; send: (c: Comman
             onChange={(e) => setFrameTimeMs(Math.max(0, Math.trunc(Number(e.target.value))))} /></label>
           <span className="muted">Original BEYOND-rendered PNG, not editable vector points</span>
         </div>}
-        {hasNativeFrame && <NativeCuePointEditor s={s} send={send} cue={cue} timeMs={frameTimeMs} />}
+        {hasNativePreview && <NativeCuePointEditor s={s} send={send} cue={cue} timeMs={frameTimeMs} />}
         <div className="ce-grid">
           <label>Name<input value={cue.name} onChange={(e) => set({ name: e.target.value })} /></label>
           <div><span className="re-label">Colour</span><div className="seg">{CUE_SWATCH.map((c) => <button key={c} className={`swatch ${cue.color === c ? "on" : ""}`} style={{ background: c }} onClick={() => set({ color: c })} />)}</div></div>

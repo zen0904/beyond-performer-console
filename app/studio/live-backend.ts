@@ -90,6 +90,7 @@ export class LiveBackend implements Backend {
       | "PositionX" | "PositionY" | "Brightness"
   }>();
   private cueQueries = new Map<string, { page: number; slot: number; kind: "empty" | "playing" | "captionColor" | "caption" | "brightness" | "cueType" | "animationSpeed" }>();
+  private nativeCuePointsRequest = 0;
   private masterQueries = new Set<string>();
   // Reuse BeyondWing's verified Status.LaserEnabled Object Tree readback.
   private laserEnabledQueries = new Set<string>();
@@ -169,7 +170,7 @@ export class LiveBackend implements Backend {
     const nativeMode = result.cueMode === "single" || result.cueMode === "multi"
       ? result.cueMode : state.cueMode;
     const activeNativePath = typeof result.activeWorkspacePath === "string"
-      ? result.activeWorkspacePath : state.workspace.activeNativePath;
+      ? result.activeWorkspacePath : undefined;
     let changed = activeNativePath !== state.workspace.activeNativePath
       || nativeMode !== state.cueMode
       || pages.length !== state.workspace.pages.length
@@ -1053,6 +1054,8 @@ export class LiveBackend implements Backend {
         return;
       }
       case "loadNativeCuePoints": {
+        const generation = ++this.nativeCuePointsRequest;
+        this.emit({ ...this.state, nativeCueVectors: undefined, nativeCuePointError: undefined });
         try {
           const packet = await this.request("queryNativeCueRawFrames", {
             page: cmd.page, slot: cmd.slot,
@@ -1060,12 +1063,14 @@ export class LiveBackend implements Backend {
           if (!Array.isArray(packet.frames)) {
             throw new Error("BEYOND did not provide native Cue vector Frames");
           }
+          if (generation !== this.nativeCuePointsRequest) return;
           this.emit({ ...this.state, nativeCueVectors: {
             page: cmd.page, slot: cmd.slot,
             frames: packet.frames as NativeCueVectorFrame[],
           }, nativeCuePointError: undefined });
         } catch (error) {
-          this.emit({ ...this.state, nativeCuePointError: (error as Error).message });
+          if (generation !== this.nativeCuePointsRequest) return;
+          this.emit({ ...this.state, nativeCueVectors: undefined, nativeCuePointError: (error as Error).message });
         }
         return;
       }
@@ -1458,8 +1463,13 @@ export class LiveBackend implements Backend {
         return;
       }
       case "saveNativeWorkspace": {
-        const result = await this.request("saveNativeWorkspace", {}, "nativeWorkspaceSaved");
-        this.log("BEYOND Workspace saved: " + String(result.path ?? ""));
+        // BEYOND has no save command; the bridge presses its own File > Save Workspace
+        // (after backing the file up) and proves the file changed.
+        const result = await this.request("saveWorkspaceViaMenu", {}, "workspaceSavedViaMenu");
+        this.log("BEYOND Workspace saved: " + String(result.path ?? "") + " (" + String(result.bytes ?? "") + " bytes)");
+        this.emit({ ...this.state, workspace: { ...this.state.workspace, dirty: false,
+          activeNativePath: typeof result.path === "string" ? result.path : undefined,
+          autosave: new Date().toLocaleTimeString() } });
         return;
       }
       case "saveWorkspace":
